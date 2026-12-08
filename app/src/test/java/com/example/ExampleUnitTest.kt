@@ -125,4 +125,56 @@ class ExampleUnitTest {
         assertEquals(false, fromModel.cameFromInputTranscriptionOnly)
         assertEquals("سلام دنیا.", fromModel.text)
     }
+
+    @Test
+    fun srtExporter_formatsAndRoundTripsWithSubtitleParser() {
+        val cues = listOf(
+            com.example.data.model.SubtitleCue("2", 5_250L, 8_900L, "خط دوم زیرنویس"),
+            com.example.data.model.SubtitleCue("1", 1_050L, 4_000L, "Hello world!")
+        )
+        val srt = com.example.data.subtitle.SrtExporter.toSrtString(cues)
+        val parsed = SubtitleParser.parseSrt(srt)
+
+        assertEquals(2, parsed.size)
+        assertEquals(1_050L, parsed[0].startMs)
+        assertEquals(4_000L, parsed[0].endMs)
+        assertEquals("Hello world!", parsed[0].text)
+        assertEquals(5_250L, parsed[1].startMs)
+        assertEquals(8_900L, parsed[1].endMs)
+        assertEquals("خط دوم زیرنویس", parsed[1].text)
+    }
+
+    @Test
+    fun srtExporter_buildsSanitizedSuggestedFileNames() {
+        assertEquals(
+            "My_Movie_2026_ai_translated.srt",
+            com.example.data.subtitle.SrtExporter.buildSuggestedFileName("My:Movie/2026.mkv", true)
+        )
+        assertEquals(
+            "Clip_ai.srt",
+            com.example.data.subtitle.SrtExporter.buildSuggestedFileName("Clip.mp4", false)
+        )
+    }
+
+    @Test
+    fun subtitleJobProgress_computesTranscribingAndCompletedAccurately() {
+        val halfTranscribed = com.example.data.local.SubtitleJobEntity(
+            id = "j1",
+            videoUri = "content://video/1",
+            videoTitle = "Sample.mp4",
+            durationMs = 200_000L,
+            translateEnabled = true,
+            totalChunks = 10,
+            completedTranscribedChunks = 5,
+            status = com.example.data.model.SubtitleJobStatus.RUNNING.name,
+            phase = com.example.data.model.SubtitleJobPhase.TRANSCRIBING.name
+        )
+        assertEquals(0.40f, com.example.data.local.SubtitleJobRepository.computeProgressFraction(halfTranscribed), 0.001f)
+
+        val completed = halfTranscribed.copy(
+            status = com.example.data.model.SubtitleJobStatus.COMPLETED.name,
+            phase = com.example.data.model.SubtitleJobPhase.DONE.name
+        )
+        assertEquals(1.0f, com.example.data.local.SubtitleJobRepository.computeProgressFraction(completed), 0.001f)
+    }
 }

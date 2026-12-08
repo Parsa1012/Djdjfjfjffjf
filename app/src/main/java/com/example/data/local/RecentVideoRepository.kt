@@ -30,6 +30,41 @@ class RecentVideoRepository(private val dao: RecentVideoDao) {
         dao.updateSubtitleOffset(uriString, offsetMs)
     }
 
+    suspend fun saveAiSubtitles(
+        uriString: String,
+        title: String,
+        durationMs: Long,
+        transcriptJson: String?,
+        translatedJson: String?
+    ) {
+        val existing = dao.getVideoByUri(uriString)
+        if (existing == null) {
+            dao.upsertVideo(
+                RecentVideoEntity(
+                    uriString = uriString,
+                    title = title,
+                    durationMs = durationMs,
+                    aiTranscriptJson = transcriptJson,
+                    aiTranslatedJson = translatedJson,
+                    lastPlayedAt = System.currentTimeMillis()
+                )
+            )
+        } else {
+            dao.upsertVideo(
+                existing.copy(
+                    title = title.ifBlank { existing.title },
+                    durationMs = if (durationMs > 0L) durationMs else existing.durationMs,
+                    aiTranscriptJson = transcriptJson ?: existing.aiTranscriptJson,
+                    aiTranslatedJson = translatedJson ?: existing.aiTranslatedJson
+                )
+            )
+        }
+    }
+
+    suspend fun clearAiCache(uriString: String) {
+        dao.clearAiCache(uriString)
+    }
+
     suspend fun deleteVideo(uriString: String) {
         dao.deleteByUri(uriString)
     }

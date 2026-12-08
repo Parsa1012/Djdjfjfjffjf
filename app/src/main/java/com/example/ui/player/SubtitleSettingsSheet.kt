@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Refresh
@@ -61,6 +62,7 @@ fun SubtitleSettingsSheet(
     onSelectEmbeddedTrack: (EmbeddedTrackOption) -> Unit,
     onPickExternalSubtitle: () -> Unit,
     onClearAiCache: () -> Unit,
+    onDownloadSrt: (preferTranslated: Boolean) -> Unit,
     onUpdateStyle: (SubtitleStyleConfig) -> Unit,
     onNudgeOffsetMs: (Long) -> Unit,
     onResetOffset: () -> Unit,
@@ -152,13 +154,39 @@ fun SubtitleSettingsSheet(
         }
 
         if (uiState.aiTranscribedCues.isNotEmpty() || uiState.aiTranslatedCues.isNotEmpty()) {
-            LiquidGlassPill(
-                text = strings.clearAiCache,
-                icon = Icons.Rounded.DeleteSweep,
-                onClick = onClearAiCache,
-                darkOverlay = true,
-                modifier = Modifier.testTag("clear_ai_sub_cache_button")
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (uiState.aiTranslatedCues.isNotEmpty()) {
+                    LiquidGlassPill(
+                        text = strings.downloadTranslatedSrt,
+                        icon = Icons.Rounded.Download,
+                        onClick = { onDownloadSrt(true) },
+                        isActive = true,
+                        darkOverlay = true,
+                        modifier = Modifier.testTag("sub_sheet_download_translated_srt")
+                    )
+                }
+                if (uiState.aiTranscribedCues.isNotEmpty()) {
+                    LiquidGlassPill(
+                        text = strings.downloadOriginalSrt,
+                        icon = Icons.Rounded.Download,
+                        onClick = { onDownloadSrt(false) },
+                        darkOverlay = true,
+                        modifier = Modifier.testTag("sub_sheet_download_original_srt")
+                    )
+                }
+                LiquidGlassPill(
+                    text = strings.clearAiCache,
+                    icon = Icons.Rounded.DeleteSweep,
+                    onClick = onClearAiCache,
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("clear_ai_sub_cache_button")
+                )
+            }
         }
 
         // Embedded tracks

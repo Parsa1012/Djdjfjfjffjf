@@ -126,3 +126,27 @@ enum class AspectRatioMode(val labelFa: String) {
         return list[(ordinal + 1) % list.size]
     }
 }
+
+enum class SubtitleJobStatus {
+    QUEUED,
+    RUNNING,
+    PAUSED,
+    ERROR,
+    COMPLETED;
+
+    companion object {
+        fun fromString(value: String): SubtitleJobStatus =
+            entries.find { it.name == value } ?: QUEUED
+    }
+}
+
+enum class SubtitleJobPhase {
+    TRANSCRIBING,
+    TRANSLATING,
+    DONE;
+
+    companion object {
+        fun fromString(value: String): SubtitleJobPhase =
+            entries.find { it.name == value } ?: TRANSCRIBING
+    }
+}

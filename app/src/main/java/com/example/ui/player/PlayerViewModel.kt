@@ -33,6 +33,7 @@ import com.example.data.model.AspectRatioMode
 import com.example.data.model.EmbeddedTrackOption
 import com.example.data.model.SubtitleCue
 import com.example.data.model.SubtitleSourceType
+import com.example.data.subtitle.SrtExporter
 import com.example.data.subtitle.SubtitleParser
 import com.example.pip.PipPlaybackBridge
 import com.example.pip.PipPlaybackData
@@ -91,6 +92,7 @@ data class PlayerUiState(
     val aiLoadingStatus: String? = null,
     val aiLastMeta: AiExecutionMeta? = null,
     val aiErrorMessage: String? = null,
+    val aiExportMessage: String? = null,
     val isTranslatingSubtitles: Boolean = false
 )
 
@@ -274,14 +276,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 saved.lastPositionMs > 3000L &&
                 (saved.durationMs == 0L || saved.lastPositionMs < saved.durationMs - 5000L)
 
+            val savedTranscribed = SrtExporter.cuesFromJson(saved?.aiTranscriptJson)
+            val savedTranslated = SrtExporter.cuesFromJson(saved?.aiTranslatedJson)
+            val initialSource = when {
+                savedTranslated.isNotEmpty() -> SubtitleSourceType.AI_TRANSLATED
+                savedTranscribed.isNotEmpty() -> SubtitleSourceType.AI_TRANSCRIBED
+                else -> SubtitleSourceType.OFF
+            }
+
             _uiState.update { state ->
                 state.copy(
-                    aiTranscribedCues = emptyList(),
-                    aiTranslatedCues = emptyList(),
+                    aiTranscribedCues = savedTranscribed,
+                    aiTranslatedCues = savedTranslated,
+                    subtitleSource = initialSource,
                     subtitleOffsetMs = saved?.subtitleOffsetMs ?: 0L,
                     resumedFromMs = if (shouldResume) saved.lastPositionMs else null
                 )
             }
+            refreshActiveSubtitle()
 
             val pipPos = PipPlaybackBridge.consumeReturnPosition(uriString)
             val startSeek = pipPos ?: if (shouldResume && saved != null) saved.lastPositionMs else null
@@ -472,6 +484,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         synchronized(transcribedRanges) { transcribedRanges.clear() }
         synchronized(translatedRanges) { translatedRanges.clear() }
         synchronized(transcribingRanges) { transcribingRanges.clear() }
+        val uri = _uiState.value.videoUri
+        if (uri.isNotBlank()) {
+            viewModelScope.launch { videoRepo.clearAiCache(uri) }
+        }
         _uiState.update { state ->
             val fallbackSource = if (state.subtitleSource == SubtitleSourceType.AI_TRANSCRIBED ||
                 state.subtitleSource == SubtitleSourceType.AI_TRANSLATED
@@ -490,6 +506,40 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (restartTranscribe) {
             toggleAiTranscribe()
         }
+    }
+
+    fun exportAiSrtToDownloads(preferTranslated: Boolean) {
+        val state = _uiState.value
+        val cues = if (preferTranslated && state.aiTranslatedCues.isNotEmpty()) {
+            state.aiTranslatedCues
+        } else if (!preferTranslated && state.aiTranscribedCues.isNotEmpty()) {
+            state.aiTranscribedCues
+        } else {
+            state.aiTranslatedCues.ifEmpty { state.aiTranscribedCues }
+        }
+
+        if (cues.isEmpty()) {
+            _uiState.update { it.copy(aiExportMessage = currentStrings.noAiSubtitlesToExport) }
+            return
+        }
+
+        val isTranslated = preferTranslated && state.aiTranslatedCues.isNotEmpty()
+        val fileName = SrtExporter.buildSuggestedFileName(state.videoTitle, isTranslated)
+        viewModelScope.launch {
+            val res = SrtExporter.saveSrtToDownloads(appContext, fileName, cues)
+            _uiState.update {
+                it.copy(
+                    aiExportMessage = res.fold(
+                        onSuccess = { path -> currentStrings.srtSavedTo(path) },
+                        onFailure = { ex -> currentStrings.srtSaveFailed(ex.localizedMessage ?: "Error") }
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearExportMessage() {
+        _uiState.update { it.copy(aiExportMessage = null) }
     }
 
     fun togglePlayPause() {

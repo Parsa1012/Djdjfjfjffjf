@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Translate
@@ -52,6 +53,7 @@ fun AiControlsSheet(
     onToggleTranscribe: () -> Unit,
     onToggleDirectTranslate: () -> Unit,
     onTranslateColloquial: (String) -> Unit,
+    onDownloadSrt: (preferTranslated: Boolean) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -244,6 +246,35 @@ fun AiControlsSheet(
                     } else {
                         Text(strings.translateNow, maxLines = 1, softWrap = false)
                     }
+                }
+            }
+        }
+
+        if (uiState.aiTranslatedCues.isNotEmpty() || uiState.aiTranscribedCues.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (uiState.aiTranslatedCues.isNotEmpty()) {
+                    LiquidGlassPill(
+                        text = "${strings.downloadTranslatedSrt} (${uiState.aiTranslatedCues.size})",
+                        icon = Icons.Rounded.Download,
+                        onClick = { onDownloadSrt(true) },
+                        isActive = true,
+                        darkOverlay = true,
+                        modifier = Modifier.testTag("download_translated_srt_button")
+                    )
+                }
+                if (uiState.aiTranscribedCues.isNotEmpty()) {
+                    LiquidGlassPill(
+                        text = "${strings.downloadOriginalSrt} (${uiState.aiTranscribedCues.size})",
+                        icon = Icons.Rounded.Download,
+                        onClick = { onDownloadSrt(false) },
+                        darkOverlay = true,
+                        modifier = Modifier.testTag("download_original_srt_button")
+                    )
                 }
             }
         }

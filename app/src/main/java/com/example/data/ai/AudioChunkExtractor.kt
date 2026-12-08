@@ -6,6 +6,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
@@ -25,6 +26,37 @@ data class AudioPayload(
 object AudioChunkExtractor {
 
     private const val TARGET_SAMPLE_RATE = 16000
+
+    suspend fun extractDurationMs(context: Context, uri: Uri): Long = withContext(Dispatchers.IO) {
+        val mmrDuration = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(context, uri)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }.getOrDefault(0L)
+        if (mmrDuration > 0L) return@withContext mmrDuration
+
+        runCatching {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(context, uri, null)
+                var maxDurMs = 0L
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                        val durUs = fmt.getLong(MediaFormat.KEY_DURATION)
+                        maxDurMs = maxOf(maxDurMs, durUs / 1000L)
+                    }
+                }
+                maxDurMs
+            } finally {
+                runCatching { extractor.release() }
+            }
+        }.getOrDefault(0L)
+    }
 
     /**
      * Extracts raw 16kHz Mono 16-bit PCM bytes for a video time window.

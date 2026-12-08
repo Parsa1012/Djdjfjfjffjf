@@ -1,9 +1,14 @@
 package com.example.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -100,15 +105,36 @@ fun HomeScreen(
     val strings = LocalAppStrings.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val recentVideos by viewModel.recentVideos.collectAsStateWithLifecycle()
+    val subtitleJobs by viewModel.subtitleJobs.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     var showSearch by remember { mutableStateOf(false) }
     var showUrlDialog by remember { mutableStateOf(false) }
     var streamUrlInput by remember { mutableStateOf("") }
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         viewModel.onPermissionResult(granted)
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        pendingNotificationAction?.invoke()
+        pendingNotificationAction = null
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            pendingNotificationAction = action
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            action()
+        }
     }
 
     val documentPickerLauncher = rememberLauncherForActivityResult(
@@ -117,6 +143,20 @@ fun HomeScreen(
         uri?.let {
             viewModel.persistUriPermissionAndRecord(it)
             onOpenVideo(it.toString())
+        }
+    }
+
+    val studioVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let { viewModel.selectStudioVideoFromUri(it) }
+    }
+
+    LaunchedEffect(uiState.studioMessage) {
+        val msg = uiState.studioMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            viewModel.clearStudioMessage()
         }
     }
 
@@ -293,6 +333,34 @@ fun HomeScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                // AI Subtitle Studio (visible on root view when not searching)
+                if (uiState.selectedFolder == null && uiState.searchQuery.isBlank()) {
+                    item {
+                        SubtitleStudioSection(
+                            uiState = uiState,
+                            settings = settings,
+                            jobs = subtitleJobs,
+                            onPickVideoFile = {
+                                studioVideoPickerLauncher.launch(arrayOf("video/*", "application/ogg"))
+                            },
+                            onSelectDeviceVideo = viewModel::selectStudioVideoFromDevice,
+                            onToggleTranslate = viewModel::setStudioTranslateEnabled,
+                            onTargetLanguageChange = viewModel::setStudioTargetLanguage,
+                            onStartGeneration = {
+                                runWithNotificationPermission { viewModel.startFullSubtitleGeneration() }
+                            },
+                            onPauseJob = viewModel::pauseJob,
+                            onResumeOrRetryJob = { jobId ->
+                                runWithNotificationPermission { viewModel.resumeOrRetryJob(jobId) }
+                            },
+                            onDeleteJob = viewModel::deleteJob,
+                            onDownloadJobSrt = viewModel::downloadJobSrt,
+                            onPlayWithSubtitle = onOpenVideo,
+                            onOpenSettings = onOpenSettings
+                        )
                     }
                 }
 

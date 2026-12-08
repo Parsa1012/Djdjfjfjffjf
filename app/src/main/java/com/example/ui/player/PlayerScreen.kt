@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -285,6 +286,14 @@ fun PlayerScreen(
         if (doubleTapFeedbackText != null) {
             delay(850L)
             doubleTapFeedbackText = null
+        }
+    }
+
+    LaunchedEffect(uiState.aiExportMessage) {
+        val msg = uiState.aiExportMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            viewModel.clearExportMessage()
         }
     }
 
@@ -939,6 +948,7 @@ fun PlayerScreen(
             onSelectEmbeddedTrack = viewModel::selectEmbeddedSubtitleTrack,
             onPickExternalSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
             onClearAiCache = { viewModel.clearAiSubtitleCache(restartTranscribe = true) },
+            onDownloadSrt = { preferTranslated -> viewModel.exportAiSrtToDownloads(preferTranslated) },
             onUpdateStyle = onUpdateSubtitleStyle,
             onNudgeOffsetMs = viewModel::nudgeSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
@@ -964,6 +974,7 @@ fun PlayerScreen(
             onToggleTranscribe = viewModel::toggleAiTranscribe,
             onToggleDirectTranslate = viewModel::toggleDirectTranslateTranscribe,
             onTranslateColloquial = { lang -> viewModel.translateTranscriptColloquial(lang) },
+            onDownloadSrt = { preferTranslated -> viewModel.exportAiSrtToDownloads(preferTranslated) },
             onOpenSettings = onOpenSettings
         )
 
