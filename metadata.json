@@ -1,0 +1,8 @@
+{
+  "name": "Remix ParsaPlayer",
+  "description": "Smart modern Android video player with gesture controls, customizable subtitles, 50ms \u0026 tap-to-sync, and multi-key Gemini AI live transcription, dubbing, and colloquial Persian translation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
