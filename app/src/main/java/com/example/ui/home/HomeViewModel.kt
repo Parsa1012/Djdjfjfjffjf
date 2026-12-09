@@ -218,7 +218,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val targetLang = state.studioTargetLanguage.ifBlank { curSettings.defaultTargetLanguage }
-        val chunkMs = (curSettings.aiChunkDurationSec * 1000L).coerceIn(12_000L, 30_000L)
+        val chunkMs = (curSettings.aiChunkDurationSec * 1000L).coerceIn(6_000L, 45_000L)
+        val activeKeysCount = curSettings.apiKeys.count { it.enabled && it.key.isNotBlank() }.coerceAtLeast(1)
 
         viewModelScope.launch {
             val resolvedDur = if (state.studioVideoDurationMs > 0L) {
@@ -232,7 +233,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 durationMs = resolvedDur,
                 targetLanguage = targetLang,
                 translateEnabled = state.studioTranslateEnabled,
-                chunkDurationMs = chunkMs
+                chunkDurationMs = chunkMs,
+                activeKeyCount = activeKeysCount
             )
             SubtitleGenerationService.startOrResumeJob(appContext, job.id)
         }
@@ -250,38 +252,54 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pauseJob(jobId: String) {
         SubtitleGenerationService.pauseJob(appContext, jobId)
+        viewModelScope.launch {
+            val existing = jobRepository.getJob(jobId)
+            if (existing != null && existing.status != com.example.data.model.SubtitleJobStatus.COMPLETED.name) {
+                jobRepository.upsertJob(
+                    existing.copy(
+                        status = com.example.data.model.SubtitleJobStatus.PAUSED.name,
+                        pausedByUser = true,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+            }
+            com.example.service.SubtitleAutoResumeScheduler.scheduleIfPendingJobsExist(appContext, 5_000L)
+        }
     }
 
     fun deleteJob(jobId: String) {
+        com.example.service.SubtitleExecutionCoordinator.markDeleted(jobId)
         SubtitleGenerationService.pauseJob(appContext, jobId)
+        val nm = appContext.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        if (nm != null) {
+            com.example.service.SubtitleNotificationHelper.cancelResultNotification(nm, jobId)
+        }
         viewModelScope.launch {
             jobRepository.deleteJob(jobId)
+            com.example.service.SubtitleAutoResumeScheduler.scheduleIfPendingJobsExist(appContext, 5_000L)
         }
     }
 
     fun downloadJobSrt(job: SubtitleJobEntity, preferTranslated: Boolean) {
         val strings = stringsFor(settings.value.uiLanguage)
-        val translatedCues = SrtExporter.cuesFromJson(job.translatedCuesJson)
-        val transcribedCues = SrtExporter.cuesFromJson(job.transcribedCuesJson)
-        val useTranslated = preferTranslated && translatedCues.isNotEmpty()
-        val cues = if (useTranslated) translatedCues else transcribedCues
-
-        if (cues.isEmpty()) {
-            _uiState.update { it.copy(studioMessage = strings.noAiSubtitlesToExport) }
-            return
-        }
-
-        val fileName = SrtExporter.buildSuggestedFileName(job.videoTitle, useTranslated)
         viewModelScope.launch {
-            val res = SrtExporter.saveSrtToDownloads(appContext, fileName, cues)
-            _uiState.update {
-                it.copy(
-                    studioMessage = res.fold(
+            val resultMessage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val translatedCues = SrtExporter.cuesFromJson(job.translatedCuesJson)
+                val transcribedCues = SrtExporter.cuesFromJson(job.transcribedCuesJson)
+                val useTranslated = preferTranslated && translatedCues.isNotEmpty()
+                val cues = if (useTranslated) translatedCues else transcribedCues
+
+                if (cues.isEmpty()) {
+                    strings.noAiSubtitlesToExport
+                } else {
+                    val fileName = SrtExporter.buildSuggestedFileName(job.videoTitle, useTranslated)
+                    SrtExporter.saveSrtToDownloads(appContext, fileName, cues).fold(
                         onSuccess = { path -> strings.srtSavedTo(path) },
                         onFailure = { ex -> strings.srtSaveFailed(ex.localizedMessage ?: "Error") }
                     )
-                )
+                }
             }
+            _uiState.update { it.copy(studioMessage = resultMessage) }
         }
     }
 

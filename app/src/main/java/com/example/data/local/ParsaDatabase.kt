@@ -38,11 +38,18 @@ data class SubtitleJobEntity(
     val totalChunks: Int = 0,
     val completedTranscribedChunks: Int = 0,
     val transcribedCuesJson: String = "[]",
+    val transcribedCueCount: Int = 0,
     val translatedCuesJson: String = "[]",
     val translatedCueCount: Int = 0,
+    val completedChunksJson: String = "[]",
+    val completedTranslateBatchesJson: String = "[]",
     val status: String = "QUEUED",
     val phase: String = "TRANSCRIBING",
     val errorMessage: String? = null,
+    val pausedByUser: Boolean = false,
+    val autoRetryCount: Int = 0,
+    val autoRetryable: Boolean = true,
+    val activeKeyCount: Int = 1,
     val lastModelUsed: String? = null,
     val lastKeyLabelUsed: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
@@ -90,6 +97,14 @@ interface SubtitleJobDao {
     @Query("SELECT * FROM subtitle_jobs WHERE status = 'RUNNING'")
     suspend fun getRunningJobs(): List<SubtitleJobEntity>
 
+    @Query(
+        "SELECT * FROM subtitle_jobs " +
+            "WHERE status IN ('RUNNING', 'QUEUED', 'ERROR') " +
+            "AND pausedByUser = 0 AND autoRetryable = 1 " +
+            "ORDER BY updatedAt ASC"
+    )
+    suspend fun getPendingAutoResumeJobs(): List<SubtitleJobEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertJob(job: SubtitleJobEntity)
 
@@ -99,7 +114,7 @@ interface SubtitleJobDao {
 
 @Database(
     entities = [RecentVideoEntity::class, SubtitleJobEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class ParsaDatabase : RoomDatabase() {
@@ -140,6 +155,18 @@ abstract class ParsaDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN transcribedCueCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN completedChunksJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN completedTranslateBatchesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN pausedByUser INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN autoRetryCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN autoRetryable INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE subtitle_jobs ADD COLUMN activeKeyCount INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun getInstance(context: Context): ParsaDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -147,7 +174,7 @@ abstract class ParsaDatabase : RoomDatabase() {
                     ParsaDatabase::class.java,
                     "parsa_player.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

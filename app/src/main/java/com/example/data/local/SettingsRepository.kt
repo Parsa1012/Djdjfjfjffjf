@@ -97,6 +97,24 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.API_KEYS_JSON] = encodeApiKeys(keys) }
     }
 
+    suspend fun updateApiKeyStatus(keyId: String, status: KeyHealthStatus, error: String?) {
+        context.dataStore.edit { prefs ->
+            val current = decodeApiKeys(prefs[Keys.API_KEYS_JSON])
+            var changed = false
+            val updated = current.map { entry ->
+                if (entry.id == keyId && (entry.lastStatus != status || entry.lastError != error)) {
+                    changed = true
+                    entry.copy(lastStatus = status, lastError = error)
+                } else {
+                    entry
+                }
+            }
+            if (changed) {
+                prefs[Keys.API_KEYS_JSON] = encodeApiKeys(updated)
+            }
+        }
+    }
+
     suspend fun updateModelPriorities(config: ModelPriorityConfig) {
         context.dataStore.edit {
             it[Keys.TRANSCRIBE_MODELS_JSON] = encodeStringList(config.transcribeModels)

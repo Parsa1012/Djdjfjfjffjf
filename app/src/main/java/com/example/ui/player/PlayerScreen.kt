@@ -904,7 +904,7 @@ fun PlayerScreen(
                             val speedText = if (uiState.playbackSpeed % 1.0f == 0f) {
                                 "${uiState.playbackSpeed.toInt()}.0x"
                             } else {
-                                "${String.format("%.2f", uiState.playbackSpeed).trimEnd('0').trimEnd('.')}x"
+                                "${String.format(java.util.Locale.US, "%.2f", uiState.playbackSpeed).trimEnd('0').trimEnd('.')}x"
                             }
                             LiquidGlassPill(
                                 text = speedText,

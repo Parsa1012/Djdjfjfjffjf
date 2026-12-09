@@ -128,11 +128,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val geminiClient = GeminiFailoverClient { keyId, status, err ->
         viewModelScope.launch {
-            val currentKeys = _settings.value.apiKeys
-            val updated = currentKeys.map { entry ->
-                if (entry.id == keyId) entry.copy(lastStatus = status, lastError = err) else entry
-            }
-            settingsRepo.saveApiKeys(updated)
+            settingsRepo.updateApiKeyStatus(keyId, status, err)
         }
     }
 
@@ -1325,9 +1321,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     override fun onCleared() {
         val state = _uiState.value
+        val pos = runCatching { exoPlayer.currentPosition }.getOrDefault(state.currentPositionMs)
         if (state.videoUri.isNotBlank() && state.durationMs > 0L) {
-            kotlinx.coroutines.runBlocking {
-                videoRepo.updateProgress(state.videoUri, exoPlayer.currentPosition, state.durationMs)
+            kotlinx.coroutines.CoroutineScope(
+                kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable
+            ).launch {
+                videoRepo.updateProgress(state.videoUri, pos, state.durationMs)
             }
         }
         runCatching { loudnessEnhancer?.release() }
@@ -1364,8 +1363,8 @@ fun formatTime(ms: Long): String {
     val m = (totalSec % 3600L) / 60L
     val s = totalSec % 60L
     return if (h > 0) {
-        String.format("%d:%02d:%02d", h, m, s)
+        String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
     } else {
-        String.format("%02d:%02d", m, s)
+        String.format(java.util.Locale.US, "%02d:%02d", m, s)
     }
 }

@@ -176,5 +176,41 @@ class ExampleUnitTest {
             phase = com.example.data.model.SubtitleJobPhase.DONE.name
         )
         assertEquals(1.0f, com.example.data.local.SubtitleJobRepository.computeProgressFraction(completed), 0.001f)
+
+        val translatingJob = halfTranscribed.copy(
+            completedTranscribedChunks = 10,
+            transcribedCueCount = 100,
+            translatedCueCount = 50,
+            phase = com.example.data.model.SubtitleJobPhase.TRANSLATING.name
+        )
+        assertEquals(0.90f, com.example.data.local.SubtitleJobRepository.computeProgressFraction(translatingJob), 0.001f)
+    }
+
+    @Test
+    fun modelEditingAndPresetSelection_workSafely() {
+        val initial = listOf("gemini-3.5-flash", "gemini-2.5-flash")
+        val edited = com.example.ui.settings.SettingsViewModel.applyModelEdit(initial, 1, "gemini-3.5-pro")
+        assertEquals(listOf("gemini-3.5-flash", "gemini-3.5-pro"), edited)
+
+        // Duplicate target collapses cleanly instead of duplicating
+        val collapsed = com.example.ui.settings.SettingsViewModel.applyModelEdit(edited, 1, "gemini-3.5-flash")
+        assertEquals(listOf("gemini-3.5-flash"), collapsed)
+
+        // Toggle preset adds, and never removes last remaining model
+        val added = com.example.ui.settings.SettingsViewModel.toggleModelSelection(collapsed, "gemini-3.5-transcribe")
+        assertEquals(listOf("gemini-3.5-flash", "gemini-3.5-transcribe"), added)
+
+        val removed = com.example.ui.settings.SettingsViewModel.toggleModelSelection(added, "gemini-3.5-flash")
+        assertEquals(listOf("gemini-3.5-transcribe"), removed)
+
+        val cannotEmpty = com.example.ui.settings.SettingsViewModel.toggleModelSelection(removed, "gemini-3.5-transcribe")
+        assertEquals(listOf("gemini-3.5-transcribe"), cannotEmpty)
+    }
+
+    @Test
+    fun parallelChunkSetEncoding_roundTripsOutOfOrderIndices() {
+        val encoded = com.example.data.local.SubtitleJobRepository.encodeIntSet(setOf(5, 1, 3, 0))
+        val decoded = com.example.data.local.SubtitleJobRepository.decodeIntSet(encoded)
+        assertEquals(setOf(0, 1, 3, 5), decoded)
     }
 }

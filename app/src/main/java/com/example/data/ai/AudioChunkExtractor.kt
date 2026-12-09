@@ -177,8 +177,10 @@ object AudioChunkExtractor {
                 }
 
                 val pcmBytes = pcmOut.toByteArray()
-                require(pcmBytes.isNotEmpty()) {
-                    "No audio data in this segment."
+                if (startMs <= 0L) {
+                    require(pcmBytes.isNotEmpty()) {
+                        "No audio data in this segment."
+                    }
                 }
                 pcmBytes
             } finally {

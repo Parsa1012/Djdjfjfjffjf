@@ -41,6 +41,12 @@ class MainActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
+            LaunchedEffect(Unit) {
+                com.example.service.SubtitleAutoResumeScheduler.scheduleIfPendingJobsExist(
+                    context = applicationContext,
+                    delayMs = 2_000L
+                )
+            }
             val settingsViewModel: SettingsViewModel = viewModel()
             val homeViewModel: HomeViewModel = viewModel()
             val playerViewModel: PlayerViewModel = viewModel()

@@ -7,7 +7,13 @@ import com.example.data.model.AppSettings
 import com.example.data.model.KeyHealthStatus
 import com.example.data.model.SubtitleCue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -15,7 +21,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 
 data class AiExecutionMeta(
     val modelUsed: String,
@@ -41,6 +51,12 @@ class GeminiFailoverClient(
     private val onKeyStatusChanged: (keyId: String, status: KeyHealthStatus, error: String?) -> Unit
 ) {
     private val client = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 16
+            }
+        )
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(45, TimeUnit.SECONDS)
@@ -50,8 +66,9 @@ class GeminiFailoverClient(
     private val modelTransportCache = ConcurrentHashMap<String, ModelTransport>()
     private val noThinkingSupportModels = ConcurrentHashMap.newKeySet<String>()
     private val noAudioTranscribeConfigModels = ConcurrentHashMap.newKeySet<String>()
+    private val keyCooldownUntilMs = ConcurrentHashMap<String, Long>()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private var lastWorkingKeyIndex = 0
+    private val lastWorkingKeyIndex = AtomicInteger(0)
 
     suspend fun testApiKey(apiKey: String, model: String = "gemini-3.5-flash-lite"): Result<String> =
         withContext(Dispatchers.IO) {
@@ -76,8 +93,22 @@ class GeminiFailoverClient(
         chunkStartMs: Long,
         chunkDurationMs: Long,
         settings: AppSettings,
-        directTranslateLanguage: String? = null
+        directTranslateLanguage: String? = null,
+        preferredKeyId: String? = null
     ): Result<TranscribeChunkResult> = withContext(Dispatchers.IO) {
+        if (pcm16kBytes.size < 2 || isDigitalSilence(pcm16kBytes)) {
+            val defaultModel = settings.modelPriorities.modelsFor(AiTaskType.TRANSCRIBE).firstOrNull().orEmpty()
+            val defaultKeyLabel = settings.apiKeys
+                .firstOrNull { it.id == preferredKeyId && it.enabled }?.label
+                ?: settings.apiKeys.firstOrNull { it.enabled }?.label.orEmpty()
+            return@withContext Result.success(
+                TranscribeChunkResult(
+                    cues = emptyList(),
+                    meta = AiExecutionMeta(modelUsed = defaultModel, keyLabelUsed = defaultKeyLabel)
+                )
+            )
+        }
+
         val clipSec = (chunkDurationMs / 1000L).coerceAtLeast(1L)
 
         val generalPrompt = if (!directTranslateLanguage.isNullOrBlank()) {
@@ -116,7 +147,6 @@ class GeminiFailoverClient(
             val base64Rest = Base64.encodeToString(restAudio.bytes, Base64.NO_WRAP)
 
             return if (isDedicatedTranscribeModel(model)) {
-                // Dedicated Gemini 3.5 Transcribe REST schema (no prompt, no thinkingConfig, no JSON mode)
                 JSONObject().apply {
                     put("contents", JSONArray().apply {
                         put(JSONObject().apply {
@@ -163,6 +193,7 @@ class GeminiFailoverClient(
             taskType = AiTaskType.TRANSCRIBE,
             settings = settings,
             pcm16kBytes = pcm16kBytes,
+            preferredKeyId = preferredKeyId,
             restPayloadBuilder = { model, forceWav -> buildRestPayloadForModel(model, forceWav) },
             liveSystemInstruction = if (!directTranslateLanguage.isNullOrBlank()) {
                 "Listen to the audio and transcribe & translate all spoken dialogue concisely into natural, colloquial $directTranslateLanguage. Output only the translated dialogue."
@@ -188,15 +219,12 @@ class GeminiFailoverClient(
             val prefix = if (!directTranslateLanguage.isNullOrBlank() && !needsPostTranslation) "ai_tl" else "ai_tr"
             val rawCues = parseTimedCues(rawText, chunkStartMs, chunkDurationMs, prefix)
 
-            // Composed pipeline: when user uses a dedicated STT model (gemini-3.5-transcribe /
-            // gemini-3.5-transcribe-live) OR a Live model whose output came only from inputTranscription
-            // AND 1-pass direct translation is enabled, translate immediately via the translation model
-            // and never silently swallow translation failures.
             if (needsPostTranslation && rawCues.isNotEmpty()) {
                 val translatedRes = translateSingleBatchCues(
                     cues = rawCues,
                     targetLanguage = directTranslateLanguage,
-                    settings = settings
+                    settings = settings,
+                    preferredKeyId = preferredKeyId
                 )
                 val (translatedCues, tlMeta) = translatedRes.getOrElse { ex ->
                     throw (ex as? Exception ?: IllegalStateException(ex.localizedMessage ?: "1-pass translation failed"))
@@ -225,6 +253,11 @@ class GeminiFailoverClient(
             return@withContext Result.failure(IllegalArgumentException("No subtitles to translate."))
         }
 
+        val activeKeys = settings.apiKeys.filter { it.enabled && it.key.isNotBlank() }
+        if (activeKeys.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("هیچ کلید API فعالی در تنظیمات ثبت نشده است."))
+        }
+
         val workingCues = cues.toMutableList()
         var lastMeta = AiExecutionMeta(
             modelUsed = settings.modelPriorities.subtitleTranslateModels.firstOrNull().orEmpty(),
@@ -242,28 +275,81 @@ class GeminiFailoverClient(
             indexedBatches
         }
 
-        for (batchIndices in orderedBatches) {
-            val batchCues = batchIndices.map { workingCues[it] }
-            val res = translateSingleBatchCues(batchCues, targetLanguage, settings)
-            if (res.isFailure) {
-                return@withContext Result.failure(res.exceptionOrNull() ?: IllegalStateException("Translation failed"))
+        val workerCount = minOf(activeKeys.size, orderedBatches.size, 8).coerceAtLeast(1)
+        if (workerCount == 1) {
+            for (batchIndices in orderedBatches) {
+                val batchCues = batchIndices.map { workingCues[it] }
+                val res = translateSingleBatchCues(
+                    cues = batchCues,
+                    targetLanguage = targetLanguage,
+                    settings = settings,
+                    preferredKeyId = activeKeys.first().id
+                )
+                if (res.isFailure) {
+                    return@withContext Result.failure(res.exceptionOrNull() ?: IllegalStateException("Translation failed"))
+                }
+                val (translatedBatch, meta) = res.getOrThrow()
+                lastMeta = meta
+                batchIndices.forEachIndexed { localIdx, cueIndex ->
+                    workingCues[cueIndex] = translatedBatch[localIdx]
+                }
+                onPartialTranslated?.invoke(workingCues.toList(), meta)
             }
-
-            val (translatedBatch, meta) = res.getOrThrow()
-            lastMeta = meta
-            batchIndices.forEachIndexed { localIdx, cueIndex ->
-                workingCues[cueIndex] = translatedBatch[localIdx]
-            }
-            onPartialTranslated?.invoke(workingCues.toList(), meta)
+            return@withContext Result.success(TranslateSubtitlesResult(cues = workingCues, meta = lastMeta))
         }
 
+        val batchQueue = ConcurrentLinkedQueue(orderedBatches)
+        val mergeMutex = Mutex()
+        val firstFailure = AtomicReference<Throwable?>(null)
+
+        coroutineScope {
+            val workers = (0 until workerCount).map { workerIdx ->
+                val pinnedKey = activeKeys[workerIdx]
+                launch {
+                    while (isActive && firstFailure.get() == null) {
+                        val batchIndices = batchQueue.poll() ?: break
+                        val batchCues = mergeMutex.withLock {
+                            batchIndices.map { workingCues[it] }
+                        }
+                        val res = translateSingleBatchCues(
+                            cues = batchCues,
+                            targetLanguage = targetLanguage,
+                            settings = settings,
+                            preferredKeyId = pinnedKey.id
+                        )
+                        if (res.isFailure) {
+                            firstFailure.compareAndSet(
+                                null,
+                                res.exceptionOrNull() ?: IllegalStateException("Translation failed")
+                            )
+                            break
+                        }
+                        val (translatedBatch, meta) = res.getOrThrow()
+                        val snapshot = mergeMutex.withLock {
+                            batchIndices.forEachIndexed { localIdx, cueIndex ->
+                                workingCues[cueIndex] = translatedBatch[localIdx]
+                            }
+                            lastMeta = meta
+                            workingCues.toList()
+                        }
+                        onPartialTranslated?.invoke(snapshot, meta)
+                    }
+                }
+            }
+            workers.forEach { it.join() }
+        }
+
+        firstFailure.get()?.let { err ->
+            return@withContext Result.failure(err)
+        }
         Result.success(TranslateSubtitlesResult(cues = workingCues, meta = lastMeta))
     }
 
     suspend fun translateCueBatch(
         cues: List<SubtitleCue>,
         targetLanguage: String,
-        settings: AppSettings
+        settings: AppSettings,
+        preferredKeyId: String? = null
     ): Result<TranslateSubtitlesResult> = withContext(Dispatchers.IO) {
         if (cues.isEmpty()) {
             return@withContext Result.success(
@@ -284,7 +370,12 @@ class GeminiFailoverClient(
         )
 
         for (chunk in cues.chunked(80)) {
-            val res = translateSingleBatchCues(chunk, targetLanguage, settings)
+            val res = translateSingleBatchCues(
+                cues = chunk,
+                targetLanguage = targetLanguage,
+                settings = settings,
+                preferredKeyId = preferredKeyId
+            )
             if (res.isFailure) {
                 return@withContext Result.failure(
                     res.exceptionOrNull() ?: IllegalStateException("Translation failed")
@@ -301,7 +392,8 @@ class GeminiFailoverClient(
     private fun translateSingleBatchCues(
         cues: List<SubtitleCue>,
         targetLanguage: String,
-        settings: AppSettings
+        settings: AppSettings,
+        preferredKeyId: String? = null
     ): Result<Pair<List<SubtitleCue>, AiExecutionMeta>> {
         val inputJson = JSONArray().apply {
             cues.forEachIndexed { idx, cue ->
@@ -333,21 +425,25 @@ class GeminiFailoverClient(
             })
         }
 
-        return executeRestWithFailover(AiTaskType.SUBTITLE_TRANSLATE, settings, payload)
-            .mapCatching { (jsonResponse, meta) ->
-                val text = extractTextFromResponse(jsonResponse)
-                val map = parseTranslatedBatch(text, cues.size)
-                if (map.isEmpty() && cues.isNotEmpty()) {
-                    throw IllegalStateException("مدل ترجمه (${meta.modelUsed}) خروجی معتبری برنگرداند.")
-                }
-                val translated = cues.mapIndexed { idx, original ->
-                    original.copy(
-                        id = "tr_${original.id}",
-                        text = map[idx]?.takeIf { it.isNotBlank() } ?: original.text
-                    )
-                }
-                translated to meta
+        return executeRestWithFailover(
+            taskType = AiTaskType.SUBTITLE_TRANSLATE,
+            settings = settings,
+            payload = payload,
+            preferredKeyId = preferredKeyId
+        ).mapCatching { (jsonResponse, meta) ->
+            val text = extractTextFromResponse(jsonResponse)
+            val map = parseTranslatedBatch(text, cues.size)
+            if (map.isEmpty() && cues.isNotEmpty()) {
+                throw IllegalStateException("مدل ترجمه (${meta.modelUsed}) خروجی معتبری برنگرداند.")
             }
+            val translated = cues.mapIndexed { idx, original ->
+                original.copy(
+                    id = if (original.id.startsWith("tr_")) original.id else "tr_${original.id}",
+                    text = map[idx]?.takeIf { it.isNotBlank() } ?: original.text
+                )
+            }
+            translated to meta
+        }
     }
 
     private sealed class TransportOutcome {
@@ -355,10 +451,39 @@ class GeminiFailoverClient(
         data class LiveWs(val ws: LiveWsResponse) : TransportOutcome()
     }
 
+    private fun orderKeysForAttempt(
+        keys: List<ApiKeyEntry>,
+        preferredKeyId: String?
+    ): List<ApiKeyEntry> {
+        if (keys.size <= 1) return keys
+        val now = System.currentTimeMillis()
+        val total = keys.size
+        val startIdx = (lastWorkingKeyIndex.get() and 0x7FFFFFFF) % total
+        val rotated = (0 until total).map { offset -> keys[(startIdx + offset) % total] }
+
+        val preferred = preferredKeyId?.let { id -> keys.firstOrNull { it.id == id } }
+        val ordered = buildList {
+            if (preferred != null) add(preferred)
+            rotated.forEach { if (it.id != preferred?.id) add(it) }
+        }
+
+        val readyOrActive = ordered.filter { entry ->
+            val cooling = (keyCooldownUntilMs[entry.id] ?: 0L) > now
+            !cooling && entry.lastStatus != KeyHealthStatus.INVALID
+        }
+        val coolingKeys = ordered.filter { entry ->
+            val cooling = (keyCooldownUntilMs[entry.id] ?: 0L) > now
+            cooling && entry.lastStatus != KeyHealthStatus.INVALID
+        }
+        val invalidKeys = ordered.filter { it.lastStatus == KeyHealthStatus.INVALID }
+        return readyOrActive + coolingKeys + invalidKeys
+    }
+
     private suspend fun executeAudioTaskWithFailover(
         taskType: AiTaskType,
         settings: AppSettings,
         pcm16kBytes: ByteArray,
+        preferredKeyId: String?,
         restPayloadBuilder: suspend (model: String, forceWav: Boolean) -> JSONObject,
         liveSystemInstruction: String,
         liveUserPrompt: String,
@@ -382,12 +507,9 @@ class GeminiFailoverClient(
         val errors = mutableListOf<String>()
 
         for (model in models) {
-            val totalKeys = keys.size
-            val startIdx = lastWorkingKeyIndex.coerceIn(0, totalKeys - 1)
+            val orderedKeys = orderKeysForAttempt(keys, preferredKeyId)
 
-            for (offset in 0 until totalKeys) {
-                val keyIdx = (startIdx + offset) % totalKeys
-                val entry: ApiKeyEntry = keys[keyIdx]
+            for (entry in orderedKeys) {
                 val apiKey = entry.key.trim()
                 val transport = detectModelTransportFast(model, apiKey)
 
@@ -403,7 +525,9 @@ class GeminiFailoverClient(
                         liveResponseModality = liveResponseModality,
                         liveTemperature = liveTemperature
                     )
-                    lastWorkingKeyIndex = keyIdx
+                    keyCooldownUntilMs.remove(entry.id)
+                    val idxInOrig = keys.indexOfFirst { it.id == entry.id }
+                    if (idxInOrig >= 0) lastWorkingKeyIndex.set(idxInOrig)
                     onKeyStatusChanged(entry.id, KeyHealthStatus.ACTIVE, null)
                     return Result.success(
                         outcome to AiExecutionMeta(
@@ -413,7 +537,10 @@ class GeminiFailoverClient(
                     )
                 } catch (ex: ApiCallException) {
                     val newStatus = when (ex.httpCode) {
-                        429 -> KeyHealthStatus.RATE_LIMITED
+                        429 -> {
+                            keyCooldownUntilMs[entry.id] = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                            KeyHealthStatus.RATE_LIMITED
+                        }
                         401, 403 -> KeyHealthStatus.INVALID
                         else -> entry.lastStatus
                     }
@@ -424,7 +551,10 @@ class GeminiFailoverClient(
                     }
                 } catch (ex: GeminiLiveException) {
                     val newStatus = when (ex.httpCode) {
-                        429 -> KeyHealthStatus.RATE_LIMITED
+                        429 -> {
+                            keyCooldownUntilMs[entry.id] = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                            KeyHealthStatus.RATE_LIMITED
+                        }
                         401, 403 -> KeyHealthStatus.INVALID
                         else -> entry.lastStatus
                     }
@@ -572,7 +702,8 @@ class GeminiFailoverClient(
     private fun executeRestWithFailover(
         taskType: AiTaskType,
         settings: AppSettings,
-        payload: JSONObject
+        payload: JSONObject,
+        preferredKeyId: String? = null
     ): Result<Pair<JSONObject, AiExecutionMeta>> {
         val keys = settings.apiKeys.filter { it.enabled && it.key.isNotBlank() }
         if (keys.isEmpty()) {
@@ -595,15 +726,14 @@ class GeminiFailoverClient(
             if (modelTransportCache[model] == ModelTransport.LIVE_WEBSOCKET) {
                 continue
             }
-            val totalKeys = keys.size
-            val startIdx = lastWorkingKeyIndex.coerceIn(0, totalKeys - 1)
+            val orderedKeys = orderKeysForAttempt(keys, preferredKeyId)
 
-            for (offset in 0 until totalKeys) {
-                val keyIdx = (startIdx + offset) % totalKeys
-                val entry: ApiKeyEntry = keys[keyIdx]
+            for (entry in orderedKeys) {
                 try {
                     val responseJson = executeRestRequestSmart(entry.key.trim(), model, payload)
-                    lastWorkingKeyIndex = keyIdx
+                    keyCooldownUntilMs.remove(entry.id)
+                    val idxInOrig = keys.indexOfFirst { it.id == entry.id }
+                    if (idxInOrig >= 0) lastWorkingKeyIndex.set(idxInOrig)
                     onKeyStatusChanged(entry.id, KeyHealthStatus.ACTIVE, null)
                     return Result.success(
                         responseJson to AiExecutionMeta(
@@ -617,7 +747,10 @@ class GeminiFailoverClient(
                         modelTransportCache[model] = ModelTransport.LIVE_WEBSOCKET
                     }
                     val newStatus = when (ex.httpCode) {
-                        429 -> KeyHealthStatus.RATE_LIMITED
+                        429 -> {
+                            keyCooldownUntilMs[entry.id] = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                            KeyHealthStatus.RATE_LIMITED
+                        }
                         401, 403 -> KeyHealthStatus.INVALID
                         else -> entry.lastStatus
                     }
@@ -716,6 +849,19 @@ class GeminiFailoverClient(
         return "transcribe" in model.lowercase()
     }
 
+    private fun isDigitalSilence(pcm16k: ByteArray): Boolean {
+        if (pcm16k.size < 2) return true
+        var i = 0
+        while (i + 1 < pcm16k.size) {
+            val lo = pcm16k[i].toInt() and 0xFF
+            val hi = pcm16k[i + 1].toInt()
+            val sample = (hi shl 8) or lo
+            if (abs(sample) >= 32) return false
+            i += 16
+        }
+        return true
+    }
+
     private fun extractTextFromResponse(response: JSONObject): String {
         val candidates = response.optJSONArray("candidates") ?: return ""
         if (candidates.length() == 0) return ""
@@ -738,12 +884,13 @@ class GeminiFailoverClient(
     private class ApiCallException(val httpCode: Int, message: String) : Exception(message)
 
     internal companion object {
+        private const val RATE_LIMIT_COOLDOWN_MS = 20_000L
+
         fun adaptPayloadForModel(payload: JSONObject, model: String): JSONObject {
             val copy = JSONObject(payload.toString())
             val genCfg = copy.optJSONObject("generationConfig") ?: return copy
             val lower = model.lowercase()
 
-            // Dedicated transcribe models do not accept thinkingConfig or responseMimeType
             if ("transcribe" in lower) {
                 genCfg.remove("thinkingConfig")
                 genCfg.remove("responseMimeType")
@@ -751,8 +898,6 @@ class GeminiFailoverClient(
                 return copy
             }
 
-            // Gemini 3.x models deprecate thinkingBudget and require thinkingLevel (MINIMAL/LOW),
-            // whereas Gemini 2.5 non-pro models use thinkingBudget: 0.
             when {
                 "gemini-3" in lower -> {
                     val level = if ("pro" in lower) "LOW" else "MINIMAL"

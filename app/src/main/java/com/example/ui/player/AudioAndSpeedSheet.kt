@@ -237,7 +237,7 @@ fun AudioAndSpeedSheet(
                         Text(strings.playbackSpeed, style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
                     }
                     Text(
-                        text = "${String.format("%.2f", uiState.playbackSpeed)}x",
+                        text = "${String.format(java.util.Locale.US, "%.2f", uiState.playbackSpeed)}x",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             color = MaterialTheme.colorScheme.primary,

@@ -67,7 +67,6 @@ import com.example.data.media.DeviceVideoItem
 import com.example.data.model.AppSettings
 import com.example.data.model.SubtitleJobPhase
 import com.example.data.model.SubtitleJobStatus
-import com.example.data.subtitle.SrtExporter
 import com.example.ui.components.LiquidGlassCard
 import com.example.ui.components.LiquidGlassPill
 import com.example.ui.components.NeumorphicIconOrb
@@ -97,7 +96,8 @@ fun SubtitleStudioSection(
     var expanded by rememberSaveable { mutableStateOf(true) }
     var showDevicePickerDialog by remember { mutableStateOf(false) }
 
-    val hasApiKey = settings.apiKeys.any { it.enabled && it.key.isNotBlank() }
+    val enabledKeysCount = settings.apiKeys.count { it.enabled && it.key.isNotBlank() }
+    val hasApiKey = enabledKeysCount > 0
     val activeRunningCount = jobs.count {
         it.status == SubtitleJobStatus.RUNNING.name || it.status == SubtitleJobStatus.QUEUED.name
     }
@@ -187,7 +187,21 @@ fun SubtitleStudioSection(
 
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!hasApiKey) {
+                    if (enabledKeysCount >= 2) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+                        ) {
+                            Text(
+                                text = strings.parallelKeysBadge(enabledKeysCount),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
+                    } else if (!hasApiKey) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
@@ -211,6 +225,12 @@ fun SubtitleStudioSection(
                             }
                         }
                     }
+
+                    Text(
+                        text = strings.autoResumeEnabledNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     // Video source picker buttons
                     Row(
@@ -438,35 +458,39 @@ private fun SubtitleJobCard(
     val progress = SubtitleJobRepository.computeProgressFraction(job)
     val pct = (progress * 100f).roundToInt().coerceIn(0, 100)
 
-    val transcribedCues = remember(job.transcribedCuesJson) {
-        SrtExporter.cuesFromJson(job.transcribedCuesJson)
-    }
-    val translatedCues = remember(job.translatedCuesJson) {
-        SrtExporter.cuesFromJson(job.translatedCuesJson)
-    }
+    val transcribedCount = if (job.transcribedCueCount > 0) {
+        job.transcribedCueCount
+    } else if (job.transcribedCuesJson.length > 4) {
+        1
+    } else 0
+    val translatedCount = if (job.translatedCueCount > 0) {
+        job.translatedCueCount
+    } else if (job.translatedCuesJson.length > 4) {
+        1
+    } else 0
 
     val statusColor = when (status) {
         SubtitleJobStatus.RUNNING, SubtitleJobStatus.QUEUED -> MaterialTheme.colorScheme.primary
         SubtitleJobStatus.COMPLETED -> Color(0xFF10B981)
-        SubtitleJobStatus.ERROR -> MaterialTheme.colorScheme.error
+        SubtitleJobStatus.ERROR -> if (job.autoRetryable && !job.pausedByUser) Color(0xFFF59E0B) else MaterialTheme.colorScheme.error
         SubtitleJobStatus.PAUSED -> Color(0xFFF59E0B)
     }
 
     val statusLabel = when (status) {
         SubtitleJobStatus.QUEUED -> strings.statusQueued
-        SubtitleJobStatus.RUNNING -> strings.statusRunning
+        SubtitleJobStatus.RUNNING -> if (job.activeKeyCount > 1) "${strings.statusRunning} (${job.activeKeyCount}x)" else strings.statusRunning
         SubtitleJobStatus.PAUSED -> strings.statusPaused
-        SubtitleJobStatus.ERROR -> strings.statusError
+        SubtitleJobStatus.ERROR -> if (job.autoRetryable && !job.pausedByUser) strings.statusAutoRetrying else strings.statusError
         SubtitleJobStatus.COMPLETED -> strings.statusCompleted
     }
 
     val detailText = when {
         status == SubtitleJobStatus.COMPLETED -> {
-            val count = if (translatedCues.isNotEmpty()) translatedCues.size else transcribedCues.size
+            val count = if (translatedCount > 0) translatedCount else transcribedCount
             strings.cuesReadyCount(count)
         }
         phase == SubtitleJobPhase.TRANSLATING -> {
-            strings.phaseTranslatingProgress(translatedCues.size, transcribedCues.size.coerceAtLeast(1))
+            strings.phaseTranslatingProgress(translatedCount, transcribedCount.coerceAtLeast(1))
         }
         job.totalChunks > 0 -> {
             strings.phaseTranscribingProgress(job.completedTranscribedChunks, job.totalChunks)
@@ -637,7 +661,7 @@ private fun SubtitleJobCard(
                 }
 
                 // Download .srt buttons (available once completed OR even partial if any cues exist!)
-                if (translatedCues.isNotEmpty()) {
+                if (translatedCount > 0) {
                     OutlinedButton(
                         onClick = { onDownloadSrt(true) },
                         shape = CircleShape,
@@ -646,13 +670,13 @@ private fun SubtitleJobCard(
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (transcribedCues.isNotEmpty()) strings.downloadTranslatedSrt else strings.downloadSrt,
+                            text = if (transcribedCount > 0) strings.downloadTranslatedSrt else strings.downloadSrt,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
-                if (transcribedCues.isNotEmpty()) {
+                if (transcribedCount > 0) {
                     OutlinedButton(
                         onClick = { onDownloadSrt(false) },
                         shape = CircleShape,
@@ -661,7 +685,7 @@ private fun SubtitleJobCard(
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = if (translatedCues.isNotEmpty()) strings.downloadOriginalSrt else strings.downloadSrt,
+                            text = if (translatedCount > 0) strings.downloadOriginalSrt else strings.downloadSrt,
                             maxLines = 1,
                             softWrap = false
                         )

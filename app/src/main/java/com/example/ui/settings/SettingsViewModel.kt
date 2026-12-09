@@ -12,6 +12,7 @@ import com.example.data.model.KeyHealthStatus
 import com.example.data.model.ModelPriorityConfig
 import com.example.data.model.SubtitleStyleConfig
 import com.example.data.model.ThemeMode
+import com.example.service.SubtitleAutoResumeScheduler
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.stringsFor
 import com.example.ui.theme.AccentPalette
@@ -24,7 +25,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository = SettingsRepository(application.applicationContext)
+    private val appContext = application.applicationContext
+    private val repository = SettingsRepository(appContext)
 
     val settings: StateFlow<AppSettings> = repository.settingsFlow
         .stateIn(
@@ -41,10 +43,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val geminiTestClient = GeminiFailoverClient { keyId, status, err ->
         viewModelScope.launch {
-            val updated = settings.value.apiKeys.map {
-                if (it.id == keyId) it.copy(lastStatus = status, lastError = err) else it
-            }
-            repository.saveApiKeys(updated)
+            repository.updateApiKeyStatus(keyId, status, err)
         }
     }
 
@@ -77,6 +76,28 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         )
         viewModelScope.launch {
             repository.saveApiKeys(settings.value.apiKeys + entry)
+            SubtitleAutoResumeScheduler.scheduleIfPendingJobsExist(appContext, 2_000L)
+        }
+    }
+
+    fun updateApiKey(id: String, label: String, key: String) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return
+        val updated = settings.value.apiKeys.map { entry ->
+            if (entry.id == id) {
+                entry.copy(
+                    label = label.trim().ifBlank { entry.label },
+                    key = cleanKey,
+                    lastStatus = if (cleanKey != entry.key) KeyHealthStatus.READY else entry.lastStatus,
+                    lastError = if (cleanKey != entry.key) null else entry.lastError
+                )
+            } else {
+                entry
+            }
+        }
+        viewModelScope.launch {
+            repository.saveApiKeys(updated)
+            SubtitleAutoResumeScheduler.scheduleIfPendingJobsExist(appContext, 2_000L)
         }
     }
 
@@ -86,6 +107,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 if (it.id == id) it.copy(enabled = !it.enabled) else it
             }
             repository.saveApiKeys(updated)
+            if (updated.any { it.enabled && it.key.isNotBlank() }) {
+                SubtitleAutoResumeScheduler.scheduleIfPendingJobsExist(appContext, 2_000L)
+            }
         }
     }
 
@@ -113,19 +137,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 .firstOrNull { !it.contains("live", ignoreCase = true) && !it.contains("transcribe", ignoreCase = true) }
                 ?: "gemini-3.5-flash-lite"
             val result = geminiTestClient.testApiKey(entry.key, model)
-            val updated = settings.value.apiKeys.map {
-                if (it.id == entry.id) {
-                    if (result.isSuccess) {
-                        it.copy(lastStatus = KeyHealthStatus.ACTIVE, lastError = null)
-                    } else {
-                        it.copy(
-                            lastStatus = KeyHealthStatus.INVALID,
-                            lastError = result.exceptionOrNull()?.localizedMessage
-                        )
-                    }
-                } else it
+            if (result.isSuccess) {
+                repository.updateApiKeyStatus(entry.id, KeyHealthStatus.ACTIVE, null)
+            } else {
+                repository.updateApiKeyStatus(
+                    entry.id,
+                    KeyHealthStatus.INVALID,
+                    result.exceptionOrNull()?.localizedMessage
+                )
             }
-            repository.saveApiKeys(updated)
             _testResultMessage.value = if (result.isSuccess) {
                 strings.successTestKey(entry.label, model)
             } else {
@@ -143,6 +163,26 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         if (!list.contains(clean)) {
             list.add(clean)
             saveTaskModels(task, list)
+        }
+    }
+
+    fun editModelInTask(task: AiTaskType, index: Int, newModelName: String) {
+        val clean = newModelName.trim()
+        if (clean.isEmpty()) return
+        val currentList = settings.value.modelPriorities.modelsFor(task).toMutableList()
+        val updated = applyModelEdit(currentList, index, clean)
+        if (updated != currentList) {
+            saveTaskModels(task, updated)
+        }
+    }
+
+    fun togglePresetModelInTask(task: AiTaskType, modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        val currentList = settings.value.modelPriorities.modelsFor(task)
+        val updated = toggleModelSelection(currentList, clean)
+        if (updated != currentList) {
+            saveTaskModels(task, updated)
         }
     }
 
@@ -183,5 +223,27 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             AiTaskType.SUBTITLE_TRANSLATE -> current.copy(subtitleTranslateModels = list)
         }
         viewModelScope.launch { repository.updateModelPriorities(updated) }
+    }
+
+    companion object {
+        fun applyModelEdit(models: List<String>, index: Int, newModelName: String): List<String> {
+            val clean = newModelName.trim()
+            if (clean.isEmpty() || index !in models.indices) return models
+            val duplicateIdx = models.indexOf(clean)
+            if (duplicateIdx >= 0 && duplicateIdx != index) {
+                return models.toMutableList().apply { removeAt(index) }
+            }
+            return models.toMutableList().apply { set(index, clean) }
+        }
+
+        fun toggleModelSelection(models: List<String>, presetModelId: String): List<String> {
+            val clean = presetModelId.trim()
+            if (clean.isEmpty()) return models
+            return if (clean in models) {
+                if (models.size > 1) models.filterNot { it == clean } else models
+            } else {
+                models + clean
+            }
+        }
     }
 }

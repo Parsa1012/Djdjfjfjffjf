@@ -438,7 +438,7 @@ fun SubtitleSettingsSheet(
         Column {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(strings.strokeWidth, style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFFCBD5E1)))
-                Text("${String.format("%.1f", subtitleStyle.strokeWidthDp)} dp", style = MaterialTheme.typography.labelSmall.copy(color = Color.White))
+                Text("${String.format(java.util.Locale.US, "%.1f", subtitleStyle.strokeWidthDp)} dp", style = MaterialTheme.typography.labelSmall.copy(color = Color.White))
             }
             SlimGlassSlider(
                 value = subtitleStyle.strokeWidthDp,

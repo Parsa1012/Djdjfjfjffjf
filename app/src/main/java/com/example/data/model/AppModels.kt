@@ -59,6 +59,11 @@ enum class AiTaskType(val titleFa: String) {
     SUBTITLE_TRANSLATE("ترجمه محاوره‌ای زیرنویس (Translate)")
 }
 
+data class PresetGeminiModel(
+    val id: String,
+    val tag: String
+)
+
 data class ModelPriorityConfig(
     val transcribeModels: List<String> = listOf(
         "gemini-3.5-transcribe",
@@ -77,6 +82,32 @@ data class ModelPriorityConfig(
     fun modelsFor(task: AiTaskType): List<String> = when (task) {
         AiTaskType.TRANSCRIBE -> transcribeModels
         AiTaskType.SUBTITLE_TRANSLATE -> subtitleTranslateModels
+    }
+
+    companion object {
+        val PRESET_TRANSCRIBE_MODELS = listOf(
+            PresetGeminiModel("gemini-3.5-transcribe", "STT 3.5"),
+            PresetGeminiModel("gemini-3.5-transcribe-live", "Live WS"),
+            PresetGeminiModel("gemini-3.5-flash-lite", "Fast Lite"),
+            PresetGeminiModel("gemini-3.5-flash", "Balanced"),
+            PresetGeminiModel("gemini-3.5-pro", "High Accuracy"),
+            PresetGeminiModel("gemini-2.5-flash", "Stable 2.5"),
+            PresetGeminiModel("gemini-2.5-flash-lite", "Lite 2.5")
+        )
+
+        val PRESET_TRANSLATE_MODELS = listOf(
+            PresetGeminiModel("gemini-3.5-flash-lite", "Fast Lite"),
+            PresetGeminiModel("gemini-3.5-flash", "Balanced"),
+            PresetGeminiModel("gemini-3.5-pro", "Pro Nuance"),
+            PresetGeminiModel("gemini-2.5-flash", "Stable 2.5"),
+            PresetGeminiModel("gemini-2.5-pro", "Pro 2.5"),
+            PresetGeminiModel("gemini-2.5-flash-lite", "Lite 2.5")
+        )
+
+        fun presetsFor(task: AiTaskType): List<PresetGeminiModel> = when (task) {
+            AiTaskType.TRANSCRIBE -> PRESET_TRANSCRIBE_MODELS
+            AiTaskType.SUBTITLE_TRANSLATE -> PRESET_TRANSLATE_MODELS
+        }
     }
 }
 

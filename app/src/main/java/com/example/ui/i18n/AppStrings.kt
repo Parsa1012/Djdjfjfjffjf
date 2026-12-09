@@ -195,7 +195,20 @@ data class AppStrings(
     val subGenNotifTranslating: (Int, Int, Int) -> String,
     val subGenNotifCompleted: (Int) -> String,
     val subGenNotifError: (Int, String) -> String,
-    val chooseDeviceVideoTitle: String
+    val chooseDeviceVideoTitle: String,
+    // v1.1.5 Parallel Multi-Key, Auto-Resume & Model Edit/Presets
+    val parallelKeysBadge: (Int) -> String,
+    val edit: String,
+    val editModelTitle: String,
+    val selectPresetModelsTitle: String,
+    val presetModelsHint: String,
+    val modelIconTapHint: String,
+    val editApiKeyTitle: String,
+    val statusAutoRetrying: String,
+    val subGenNotifAutoRetry: (Int, Int) -> String,
+    val subGenPauseAction: String,
+    val subGenRetryAction: String,
+    val autoResumeEnabledNote: String
 )
 
 fun stringsFor(lang: AppLanguage): AppStrings {
@@ -367,7 +380,19 @@ private val EnglishStrings = AppStrings(
     subGenNotifTranslating = { cur, tot, pct -> "Translating $pct% ($cur/$tot)" },
     subGenNotifCompleted = { n -> "Subtitle ready ($n lines) — Tap to open" },
     subGenNotifError = { pct, err -> "Paused at $pct% on error: $err" },
-    chooseDeviceVideoTitle = "Select Device Video"
+    chooseDeviceVideoTitle = "Select Device Video",
+    parallelKeysBadge = { n -> "Parallel speed active: ${n}x keys running together" },
+    edit = "Edit",
+    editModelTitle = "Edit Model",
+    selectPresetModelsTitle = "Select Default Models",
+    presetModelsHint = "Tap any default Gemini model to toggle it in this list:",
+    modelIconTapHint = "Tap model icon to pick presets",
+    editApiKeyTitle = "Edit API Key",
+    statusAutoRetrying = "Error — Auto-retrying in background...",
+    subGenNotifAutoRetry = { pct, attempt -> "Waiting to auto-resume at $pct% (attempt #$attempt)" },
+    subGenPauseAction = "Pause",
+    subGenRetryAction = "Retry",
+    autoResumeEnabledNote = "Auto-resume on network or error is active even when app is closed"
 )
 
 private val PersianStrings = AppStrings(
@@ -526,7 +551,19 @@ private val PersianStrings = AppStrings(
     subGenNotifTranslating = { cur, tot, pct -> "در حال ترجمه: $pct٪ ($cur از $tot)" },
     subGenNotifCompleted = { n -> "زیرنویس آماده شد ($n خط) — لمس برای مشاهده" },
     subGenNotifError = { pct, err -> "توقف در $pct٪: $err" },
-    chooseDeviceVideoTitle = "انتخاب از ویدیوهای گوشی"
+    chooseDeviceVideoTitle = "انتخاب از ویدیوهای گوشی",
+    parallelKeysBadge = { n -> "پردازش همزمان فعال: $n کلید با سرعت ${n}x با هم کار می‌کنند" },
+    edit = "ویرایش",
+    editModelTitle = "ویرایش مدل",
+    selectPresetModelsTitle = "انتخاب مدل‌های پیش‌فرض",
+    presetModelsHint = "برای افزودن یا انتخاب مدل‌های پیش‌فرض جمینای، روی هر گزینه کلیک کنید:",
+    modelIconTapHint = "لمس آیکون مدل برای انتخاب از مدل‌های پیش‌فرض",
+    editApiKeyTitle = "ویرایش کلید API",
+    statusAutoRetrying = "خطا — در حال ادامه خودکار در پس‌زمینه...",
+    subGenNotifAutoRetry = { pct, attempt -> "ادامه خودکار در پس‌زمینه از $pct٪ (تلاش $attempt)" },
+    subGenPauseAction = "توقف",
+    subGenRetryAction = "تلاش مجدد",
+    autoResumeEnabledNote = "در صورت خطا یا بسته شدن برنامه، کار به صورت خودکار ادامه می‌یابد"
 )
 
 private val ArabicStrings = AppStrings(
@@ -685,7 +722,19 @@ private val ArabicStrings = AppStrings(
     subGenNotifTranslating = { cur, tot, pct -> "ترجمة $pct% ($cur/$tot)" },
     subGenNotifCompleted = { n -> "الترجمة جاهزة ($n سطر) — المس للفتح" },
     subGenNotifError = { pct, err -> "توقف عند $pct%: $err" },
-    chooseDeviceVideoTitle = "اختر فيديو من الجهاز"
+    chooseDeviceVideoTitle = "اختر فيديو من الجهاز",
+    parallelKeysBadge = { n -> "المعالجة المتوازية مفعلة: $n مفاتيح تعمل معاً (${n}x)" },
+    edit = "تعديل",
+    editModelTitle = "تعديل النموذج",
+    selectPresetModelsTitle = "اختر النماذج الافتراضية",
+    presetModelsHint = "اضغط على أي نموذج Gemini افتراضي لإضافته أو إزالته:",
+    modelIconTapHint = "اضغط على أيقونة النموذج لاختيار نماذج افتراضية",
+    editApiKeyTitle = "تعديل مفتاح API",
+    statusAutoRetrying = "خطأ — جارٍ الاستئناف التلقائي في الخلفية...",
+    subGenNotifAutoRetry = { pct, attempt -> "استئناف تلقائي في الخلفية من $pct% (محاولة $attempt)" },
+    subGenPauseAction = "إيقاف",
+    subGenRetryAction = "إعادة",
+    autoResumeEnabledNote = "يستأنف تلقائياً في الخلفية عند الخطأ أو إغلاق التطبيق"
 )
 
 private val FrenchStrings = AppStrings(
@@ -844,7 +893,19 @@ private val FrenchStrings = AppStrings(
     subGenNotifTranslating = { cur, tot, pct -> "Traduction $pct% ($cur/$tot)" },
     subGenNotifCompleted = { n -> "Sous-titres prêts ($n lignes)" },
     subGenNotifError = { pct, err -> "Arrêt à $pct% : $err" },
-    chooseDeviceVideoTitle = "Choisir une vidéo"
+    chooseDeviceVideoTitle = "Choisir une vidéo",
+    parallelKeysBadge = { n -> "Traitement parallèle actif : ${n}x clés simultanées" },
+    edit = "Modifier",
+    editModelTitle = "Modifier le modèle",
+    selectPresetModelsTitle = "Modèles par défaut",
+    presetModelsHint = "Touchez un modèle Gemini par défaut pour l'activer ou le retirer :",
+    modelIconTapHint = "Touchez l'icône du modèle pour choisir les préréglages",
+    editApiKeyTitle = "Modifier la clé API",
+    statusAutoRetrying = "Erreur — Reprise auto en arrière-plan...",
+    subGenNotifAutoRetry = { pct, attempt -> "Reprise auto en attente à $pct% (essai #$attempt)" },
+    subGenPauseAction = "Pause",
+    subGenRetryAction = "Réessayer",
+    autoResumeEnabledNote = "Reprise automatique active en arrière-plan même app fermée"
 )
 
 private val SpanishStrings = AppStrings(
@@ -1003,5 +1064,17 @@ private val SpanishStrings = AppStrings(
     subGenNotifTranslating = { cur, tot, pct -> "Traduciendo $pct% ($cur/$tot)" },
     subGenNotifCompleted = { n -> "Subtítulo listo ($n líneas)" },
     subGenNotifError = { pct, err -> "Detenido en $pct%: $err" },
-    chooseDeviceVideoTitle = "Seleccionar video"
+    chooseDeviceVideoTitle = "Seleccionar video",
+    parallelKeysBadge = { n -> "Proceso paralelo activo: ${n}x claves a la vez" },
+    edit = "Editar",
+    editModelTitle = "Editar modelo",
+    selectPresetModelsTitle = "Modelos predeterminados",
+    presetModelsHint = "Toca cualquier modelo Gemini predeterminado para agregarlo o quitarlo:",
+    modelIconTapHint = "Toca el ícono del modelo para elegir predefinidos",
+    editApiKeyTitle = "Editar clave API",
+    statusAutoRetrying = "Error — Reanudación automática en segundo plano...",
+    subGenNotifAutoRetry = { pct, attempt -> "Reanudación automática al $pct% (intento #$attempt)" },
+    subGenPauseAction = "Pausar",
+    subGenRetryAction = "Reintentar",
+    autoResumeEnabledNote = "Reanudación automática activa en segundo plano incluso cerrada"
 )
