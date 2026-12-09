@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -37,6 +38,9 @@ class SettingsRepository(private val context: Context) {
         val SUB_STROKE_WIDTH = floatPreferencesKey("sub_stroke_width")
         val SUB_BG_OPACITY = floatPreferencesKey("sub_bg_opacity")
         val SUB_BOTTOM_PADDING = floatPreferencesKey("sub_bottom_padding")
+        val SUB_SECONDARY_TEXT_COLOR = intPreferencesKey("sub_secondary_text_color")
+        val SUB_SECONDARY_SCALE = floatPreferencesKey("sub_secondary_scale")
+        val SUB_SECONDARY_ABOVE = booleanPreferencesKey("sub_secondary_above")
         val API_KEYS_JSON = stringPreferencesKey("api_keys_json")
         val TRANSCRIBE_MODELS_JSON = stringPreferencesKey("transcribe_models_json")
         val SUBTITLE_TRANSLATE_MODELS_JSON = stringPreferencesKey("subtitle_translate_models_json")
@@ -57,7 +61,10 @@ class SettingsRepository(private val context: Context) {
                 strokeColorArgb = prefs[Keys.SUB_STROKE_COLOR] ?: 0xFF000000.toInt(),
                 strokeWidthDp = prefs[Keys.SUB_STROKE_WIDTH] ?: 3.5f,
                 backgroundOpacity = prefs[Keys.SUB_BG_OPACITY] ?: 0.35f,
-                bottomPaddingDp = prefs[Keys.SUB_BOTTOM_PADDING] ?: 36f
+                bottomPaddingDp = prefs[Keys.SUB_BOTTOM_PADDING] ?: 36f,
+                secondaryTextColorArgb = prefs[Keys.SUB_SECONDARY_TEXT_COLOR] ?: 0xFFFDE047.toInt(),
+                secondaryFontSizeScale = prefs[Keys.SUB_SECONDARY_SCALE] ?: 0.85f,
+                secondaryAbovePrimary = prefs[Keys.SUB_SECONDARY_ABOVE] ?: true
             ),
             apiKeys = decodeApiKeys(prefs[Keys.API_KEYS_JSON]),
             modelPriorities = ModelPriorityConfig(
@@ -90,6 +97,9 @@ class SettingsRepository(private val context: Context) {
             it[Keys.SUB_STROKE_WIDTH] = style.strokeWidthDp
             it[Keys.SUB_BG_OPACITY] = style.backgroundOpacity
             it[Keys.SUB_BOTTOM_PADDING] = style.bottomPaddingDp
+            it[Keys.SUB_SECONDARY_TEXT_COLOR] = style.secondaryTextColorArgb
+            it[Keys.SUB_SECONDARY_SCALE] = style.secondaryFontSizeScale
+            it[Keys.SUB_SECONDARY_ABOVE] = style.secondaryAbovePrimary
         }
     }
 

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Refresh
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -59,15 +61,19 @@ fun SubtitleSettingsSheet(
     subtitleStyle: SubtitleStyleConfig,
     onDismiss: () -> Unit,
     onSelectSource: (SubtitleSourceType) -> Unit,
+    onSelectSecondarySource: (SubtitleSourceType) -> Unit,
     onSelectEmbeddedTrack: (EmbeddedTrackOption) -> Unit,
     onPickExternalSubtitle: () -> Unit,
+    onPickSecondaryExternalSubtitle: () -> Unit,
     onClearAiCache: () -> Unit,
     onDownloadSrt: (preferTranslated: Boolean) -> Unit,
     onUpdateStyle: (SubtitleStyleConfig) -> Unit,
+    onSetSyncTargetSecondary: (Boolean) -> Unit,
     onNudgeOffsetMs: (Long) -> Unit,
     onResetOffset: () -> Unit,
     onTapSyncSawSub: () -> Unit,
-    onTapSyncHeardSpeech: () -> Unit
+    onTapSyncHeardSpeech: () -> Unit,
+    onOpenSubtitleEditor: () -> Unit
 ) {
     val strings = LocalAppStrings.current
 
@@ -153,38 +159,127 @@ fun SubtitleSettingsSheet(
             }
         }
 
-        if (uiState.aiTranscribedCues.isNotEmpty() || uiState.aiTranslatedCues.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (uiState.aiTranslatedCues.isNotEmpty()) {
-                    LiquidGlassPill(
-                        text = strings.downloadTranslatedSrt,
-                        icon = Icons.Rounded.Download,
-                        onClick = { onDownloadSrt(true) },
-                        isActive = true,
-                        darkOverlay = true,
-                        modifier = Modifier.testTag("sub_sheet_download_translated_srt")
-                    )
-                }
-                if (uiState.aiTranscribedCues.isNotEmpty()) {
-                    LiquidGlassPill(
-                        text = strings.downloadOriginalSrt,
-                        icon = Icons.Rounded.Download,
-                        onClick = { onDownloadSrt(false) },
-                        darkOverlay = true,
-                        modifier = Modifier.testTag("sub_sheet_download_original_srt")
-                    )
-                }
+        // Quick actions row (Edit Subtitles + AI exports)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LiquidGlassPill(
+                text = strings.editSubtitlesAction,
+                icon = Icons.Rounded.Edit,
+                onClick = onOpenSubtitleEditor,
+                darkOverlay = true,
+                modifier = Modifier.testTag("sub_sheet_edit_subtitles")
+            )
+            if (uiState.aiTranslatedCues.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = strings.downloadTranslatedSrt,
+                    icon = Icons.Rounded.Download,
+                    onClick = { onDownloadSrt(true) },
+                    isActive = true,
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("sub_sheet_download_translated_srt")
+                )
+            }
+            if (uiState.aiTranscribedCues.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = strings.downloadOriginalSrt,
+                    icon = Icons.Rounded.Download,
+                    onClick = { onDownloadSrt(false) },
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("sub_sheet_download_original_srt")
+                )
+            }
+            if (uiState.aiTranscribedCues.isNotEmpty() || uiState.aiTranslatedCues.isNotEmpty()) {
                 LiquidGlassPill(
                     text = strings.clearAiCache,
                     icon = Icons.Rounded.DeleteSweep,
                     onClick = onClearAiCache,
                     darkOverlay = true,
                     modifier = Modifier.testTag("clear_ai_sub_cache_button")
+                )
+            }
+        }
+
+        // Dual Subtitle Section (Simultaneous 2nd Subtitle)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = strings.dualSubtitleTitle,
+                style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFE2E8F0)),
+                modifier = Modifier.weight(1f)
+            )
+            LiquidGlassPill(
+                text = strings.importSecondaryFile,
+                icon = Icons.Rounded.FolderOpen,
+                onClick = onPickSecondaryExternalSubtitle,
+                darkOverlay = true,
+                modifier = Modifier.testTag("pick_secondary_subtitle_button")
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LiquidGlassPill(
+                text = strings.off,
+                onClick = { onSelectSecondarySource(SubtitleSourceType.OFF) },
+                isActive = uiState.secondarySubtitleSource == SubtitleSourceType.OFF,
+                darkOverlay = true,
+                modifier = Modifier.testTag("secondary_sub_off")
+            )
+            if (uiState.embeddedSubtitleTracks.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = "${strings.embeddedSub} (${uiState.embeddedSubtitleTracks.size})",
+                    onClick = { onSelectSecondarySource(SubtitleSourceType.EMBEDDED) },
+                    isActive = uiState.secondarySubtitleSource == SubtitleSourceType.EMBEDDED,
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("secondary_sub_embedded")
+                )
+            }
+            if (uiState.externalCues.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = uiState.externalSubTitleName ?: strings.externalSub,
+                    onClick = { onSelectSecondarySource(SubtitleSourceType.EXTERNAL) },
+                    isActive = uiState.secondarySubtitleSource == SubtitleSourceType.EXTERNAL,
+                    darkOverlay = true
+                )
+            }
+            if (uiState.secondaryExternalCues.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = uiState.secondaryExternalSubTitleName ?: strings.externalSecondarySub,
+                    onClick = { onSelectSecondarySource(SubtitleSourceType.EXTERNAL_SECONDARY) },
+                    isActive = uiState.secondarySubtitleSource == SubtitleSourceType.EXTERNAL_SECONDARY,
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("secondary_sub_external_2")
+                )
+            }
+            if (uiState.aiTranscribedCues.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = "${strings.aiTranscript} (${uiState.aiTranscribedCues.size})",
+                    onClick = { onSelectSecondarySource(SubtitleSourceType.AI_TRANSCRIBED) },
+                    isActive = uiState.secondarySubtitleSource == SubtitleSourceType.AI_TRANSCRIBED,
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("secondary_sub_ai_transcribed")
+                )
+            }
+            if (uiState.aiTranslatedCues.isNotEmpty()) {
+                LiquidGlassPill(
+                    text = "${strings.aiTranslated} (${uiState.aiTranslatedCues.size})",
+                    onClick = { onSelectSecondarySource(SubtitleSourceType.AI_TRANSLATED) },
+                    isActive = uiState.secondarySubtitleSource == SubtitleSourceType.AI_TRANSLATED,
+                    darkOverlay = true,
+                    modifier = Modifier.testTag("secondary_sub_ai_translated")
                 )
             }
         }
@@ -247,10 +342,37 @@ fun SubtitleSettingsSheet(
             elevation = 4.dp,
             translucentDarkOverlay = true
         ) {
+            val activeSyncOffsetMs = if (uiState.syncTargetSecondary) {
+                uiState.secondarySubtitleOffsetMs
+            } else {
+                uiState.subtitleOffsetMs
+            }
             Column(
                 modifier = Modifier.padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (uiState.secondarySubtitleSource != SubtitleSourceType.OFF || uiState.secondaryExternalCues.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LiquidGlassPill(
+                            text = strings.syncTargetPrimary,
+                            onClick = { onSetSyncTargetSecondary(false) },
+                            isActive = !uiState.syncTargetSecondary,
+                            darkOverlay = true,
+                            modifier = Modifier.testTag("sync_target_primary")
+                        )
+                        LiquidGlassPill(
+                            text = strings.syncTargetSecondary,
+                            onClick = { onSetSyncTargetSecondary(true) },
+                            isActive = uiState.syncTargetSecondary,
+                            darkOverlay = true,
+                            modifier = Modifier.testTag("sync_target_secondary")
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -268,7 +390,7 @@ fun SubtitleSettingsSheet(
 
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "${if (uiState.subtitleOffsetMs >= 0) "+" else ""}${uiState.subtitleOffsetMs} ms",
+                            text = "${if (activeSyncOffsetMs >= 0) "+" else ""}$activeSyncOffsetMs ms",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = JetBrainsMonoFontFamily,
                                 color = MaterialTheme.colorScheme.primary,
@@ -278,7 +400,7 @@ fun SubtitleSettingsSheet(
                             softWrap = false
                         )
                         Text(
-                            text = if (uiState.subtitleOffsetMs >= 0) strings.subLaterHint else strings.subEarlierHint,
+                            text = if (activeSyncOffsetMs >= 0) strings.subLaterHint else strings.subEarlierHint,
                             style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFCBD5E1)),
                             maxLines = 1
                         )
@@ -346,7 +468,7 @@ fun SubtitleSettingsSheet(
             style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFFE2E8F0))
         )
 
-        if (uiState.activeSubtitleText.isBlank()) {
+        if (uiState.activeSubtitleText.isBlank() && uiState.activeSecondarySubtitleText.isBlank()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -356,8 +478,13 @@ fun SubtitleSettingsSheet(
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                StyledSubtitleOverlay(
-                    text = strings.previewSample,
+                DualSubtitleOverlay(
+                    primaryText = strings.previewSample,
+                    secondaryText = if (uiState.secondarySubtitleSource != SubtitleSourceType.OFF) {
+                        strings.secondarySubtitleLabel
+                    } else {
+                        ""
+                    },
                     style = subtitleStyle
                 )
             }
@@ -468,6 +595,55 @@ fun SubtitleSettingsSheet(
                 value = subtitleStyle.bottomPaddingDp,
                 onValueChange = { onUpdateStyle(subtitleStyle.copy(bottomPaddingDp = it)) },
                 valueRange = 8f..160f
+            )
+        }
+
+        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+
+        Text(strings.secondaryColorLabel, style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFFCBD5E1)))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            textColorChoices.forEach { argb ->
+                val selected = subtitleStyle.secondaryTextColorArgb == argb
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .border(
+                            width = if (selected) 3.dp else 1.dp,
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.45f),
+                            shape = CircleShape
+                        )
+                        .clickable { onUpdateStyle(subtitleStyle.copy(secondaryTextColorArgb = argb)) }
+                )
+            }
+        }
+
+        Column {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(strings.secondarySizeLabel, style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFFCBD5E1)))
+                Text("${(subtitleStyle.secondaryFontSizeScale * 100).toInt()}%", style = MaterialTheme.typography.labelSmall.copy(color = Color.White))
+            }
+            SlimGlassSlider(
+                value = subtitleStyle.secondaryFontSizeScale,
+                onValueChange = { onUpdateStyle(subtitleStyle.copy(secondaryFontSizeScale = it)) },
+                valueRange = 0.65f..1.20f
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = strings.secondaryAboveToggle,
+                style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFFCBD5E1)),
+                modifier = Modifier.weight(1f)
+            )
+            Switch(
+                checked = subtitleStyle.secondaryAbovePrimary,
+                onCheckedChange = { onUpdateStyle(subtitleStyle.copy(secondaryAbovePrimary = it)) }
             )
         }
     }

@@ -50,17 +50,71 @@ object SrtExporter {
         )
     }
 
+    private val KNOWN_MEDIA_EXTENSIONS = setOf(
+        "mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v",
+        "ts", "m3u8", "3gp", "mpg", "mpeg", "ogg", "ogv",
+        "srt", "vtt", "ass", "ssa"
+    )
+
+    fun cleanVideoBaseName(videoTitle: String): String {
+        val trimmed = videoTitle.trim()
+        val ext = trimmed.substringAfterLast('.', "").lowercase(Locale.US)
+        val withoutExt = if (ext in KNOWN_MEDIA_EXTENSIONS && '.' in trimmed) {
+            trimmed.substringBeforeLast('.')
+        } else {
+            trimmed
+        }
+        return withoutExt
+            .replace(Regex("""[\\/:*?"<>|]"""), "_")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '.', '_')
+            .ifBlank { "ParsaPlayer_Subtitle" }
+    }
+
+    fun extractLanguageCode(targetLanguage: String?): String? {
+        val raw = targetLanguage?.trim().orEmpty().lowercase(Locale.US)
+        if (raw.isEmpty()) return null
+        return when {
+            "فارسی" in raw || "persian" in raw || "farsi" in raw || raw == "fa" -> "fa"
+            "english" in raw || "انگلیسی" in raw || raw == "en" -> "en"
+            "عرب" in raw || "arabic" in raw || raw == "ar" -> "ar"
+            "français" in raw || "francais" in raw || "french" in raw || "فرانس" in raw || raw == "fr" -> "fr"
+            "español" in raw || "espanol" in raw || "spanish" in raw || "اسپانی" in raw || raw == "es" -> "es"
+            "deutsch" in raw || "german" in raw || "آلمان" in raw || raw == "de" -> "de"
+            "türk" in raw || "turkish" in raw || "ترکی" in raw || raw == "tr" -> "tr"
+            "рус" in raw || "russian" in raw || "روسی" in raw || raw == "ru" -> "ru"
+            else -> raw
+                .replace(Regex("""\([^)]*\)"""), "")
+                .replace(Regex("""[^a-z0-9_-]"""), "")
+                .take(10)
+                .ifBlank { null }
+        }
+    }
+
     fun buildSuggestedFileName(
         videoTitle: String,
         isTranslated: Boolean
     ): String {
-        val base = videoTitle
-            .substringBeforeLast('.', videoTitle)
-            .replace(Regex("""[\\/:*?"<>|]"""), "_")
-            .trim()
-            .ifBlank { "ParsaPlayer_Subtitle" }
+        val base = cleanVideoBaseName(videoTitle)
         val suffix = if (isTranslated) "_ai_translated.srt" else "_ai.srt"
         return "$base$suffix"
+    }
+
+    fun buildVideoMatchedFileName(
+        videoTitle: String,
+        targetLanguage: String? = null,
+        isTranslated: Boolean = false,
+        isEdited: Boolean = false
+    ): String {
+        val base = cleanVideoBaseName(videoTitle)
+        val langCode = extractLanguageCode(targetLanguage)
+        return when {
+            isEdited && isTranslated && langCode != null -> "$base.$langCode.edited.srt"
+            isEdited -> "$base.edited.srt"
+            isTranslated && langCode != null -> "$base.$langCode.srt"
+            isTranslated -> "$base.translated.srt"
+            else -> "$base.srt"
+        }
     }
 
     fun saveSrtToUri(

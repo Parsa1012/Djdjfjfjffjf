@@ -115,6 +115,43 @@ fun StyledSubtitleOverlay(
 }
 
 @Composable
+fun DualSubtitleOverlay(
+    primaryText: String,
+    secondaryText: String,
+    style: SubtitleStyleConfig,
+    modifier: Modifier = Modifier
+) {
+    if (primaryText.isBlank() && secondaryText.isBlank()) return
+
+    val secondaryStyle = style.copy(
+        fontSizeSp = (style.fontSizeSp * style.secondaryFontSizeScale).coerceIn(11f, 38f),
+        textColorArgb = style.secondaryTextColorArgb
+    )
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (style.secondaryAbovePrimary) {
+            if (secondaryText.isNotBlank()) {
+                StyledSubtitleOverlay(text = secondaryText, style = secondaryStyle)
+            }
+            if (primaryText.isNotBlank()) {
+                StyledSubtitleOverlay(text = primaryText, style = style)
+            }
+        } else {
+            if (primaryText.isNotBlank()) {
+                StyledSubtitleOverlay(text = primaryText, style = style)
+            }
+            if (secondaryText.isNotBlank()) {
+                StyledSubtitleOverlay(text = secondaryText, style = secondaryStyle)
+            }
+        }
+    }
+}
+
+@Composable
 fun OppositeSideVerticalHud(
     visible: Boolean,
     isVolume: Boolean,

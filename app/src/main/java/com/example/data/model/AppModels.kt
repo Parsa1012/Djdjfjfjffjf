@@ -32,10 +32,14 @@ data class SubtitleStyleConfig(
     val strokeColorArgb: Int = 0xFF000000.toInt(),
     val strokeWidthDp: Float = 3.5f,
     val backgroundOpacity: Float = 0.35f,
-    val bottomPaddingDp: Float = 36f
+    val bottomPaddingDp: Float = 36f,
+    val secondaryTextColorArgb: Int = 0xFFFDE047.toInt(),
+    val secondaryFontSizeScale: Float = 0.85f,
+    val secondaryAbovePrimary: Boolean = true
 ) {
     val textColor: Color get() = Color(textColorArgb)
     val strokeColor: Color get() = Color(strokeColorArgb)
+    val secondaryTextColor: Color get() = Color(secondaryTextColorArgb)
 }
 
 enum class KeyHealthStatus {
@@ -133,6 +137,7 @@ enum class SubtitleSourceType(val labelFa: String) {
     OFF("خاموش"),
     EMBEDDED("زیرنویس داخلی ویدیو"),
     EXTERNAL("فایل زیرنویس خارجی"),
+    EXTERNAL_SECONDARY("فایل زیرنویس دوم"),
     AI_TRANSCRIBED("زیرنویس هوش مصنوعی (متن اصلی)"),
     AI_TRANSLATED("زیرنویس ترجمه‌شده با هوش مصنوعی")
 }

@@ -213,4 +213,66 @@ class ExampleUnitTest {
         val decoded = com.example.data.local.SubtitleJobRepository.decodeIntSet(encoded)
         assertEquals(setOf(0, 1, 3, 5), decoded)
     }
+
+    @Test
+    fun srtExporter_buildsVideoMatchedFileNames() {
+        assertEquals(
+            "Inception.2010.v1.2.fa.srt",
+            com.example.data.subtitle.SrtExporter.buildVideoMatchedFileName(
+                videoTitle = "Inception.2010.v1.2.mkv",
+                targetLanguage = "فارسی (عامیانه)",
+                isTranslated = true,
+                isEdited = false
+            )
+        )
+        assertEquals(
+            "Clip 01.en.edited.srt",
+            com.example.data.subtitle.SrtExporter.buildVideoMatchedFileName(
+                videoTitle = "Clip 01.mp4",
+                targetLanguage = "English",
+                isTranslated = true,
+                isEdited = true
+            )
+        )
+        assertEquals(
+            "My_Film.edited.srt",
+            com.example.data.subtitle.SrtExporter.buildVideoMatchedFileName(
+                videoTitle = "My:Film.mp4",
+                targetLanguage = null,
+                isTranslated = false,
+                isEdited = true
+            )
+        )
+    }
+
+    @Test
+    fun subtitleParser_parsesAndValidatesTimestampInputs() {
+        assertEquals(83_450L, SubtitleParser.parseTimestampInputMs("00:01:23,450"))
+        assertEquals(83_500L, SubtitleParser.parseTimestampInputMs("01:23.5"))
+        assertEquals(83_000L, SubtitleParser.parseTimestampInputMs("01:23"))
+        assertEquals(null, SubtitleParser.parseTimestampInputMs("00:75:10,000"))
+        assertEquals(null, SubtitleParser.parseTimestampInputMs("bad-time"))
+    }
+
+    @Test
+    fun subtitleEditor_shiftsSortsFixesOverlapsAndSplitsCues() {
+        val raw = listOf(
+            com.example.data.model.SubtitleCue("b", 3_000L, 6_000L, "Hello world from ParsaPlayer"),
+            com.example.data.model.SubtitleCue("a", 1_000L, 3_500L, "First line")
+        )
+        val (fixed, fixCount) = com.example.ui.editor.SubtitleEditorViewModel.sortAndResolveOverlaps(raw)
+        assertEquals(1, fixCount)
+        assertEquals("a", fixed[0].id)
+        assertEquals(true, fixed[0].endMs <= fixed[1].startMs)
+
+        val shifted = com.example.ui.editor.SubtitleEditorViewModel.applyTimingShift(fixed, 500L, fromIndex = 1)
+        assertEquals(1_000L, shifted[0].startMs)
+        assertEquals(3_500L, shifted[1].startMs)
+
+        val split = com.example.ui.editor.SubtitleEditorViewModel.splitCueInHalf(shifted[1])
+        assertEquals(2, split.size)
+        assertEquals("Hello world", split[0].text)
+        assertEquals("from ParsaPlayer", split[1].text)
+        assertEquals(true, split[0].endMs < split[1].startMs)
+    }
 }

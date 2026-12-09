@@ -83,6 +83,12 @@ data class PlayerUiState(
     val aiTranslatedCues: List<SubtitleCue> = emptyList(),
     val activeSubtitleText: String = "",
     val subtitleOffsetMs: Long = 0L,
+    val secondarySubtitleSource: SubtitleSourceType = SubtitleSourceType.OFF,
+    val secondaryExternalSubTitleName: String? = null,
+    val secondaryExternalCues: List<SubtitleCue> = emptyList(),
+    val secondarySubtitleOffsetMs: Long = 0L,
+    val activeSecondarySubtitleText: String = "",
+    val syncTargetSecondary: Boolean = false,
     val tapSyncSawMs: Long? = null,
     val tapSyncHeardMs: Long? = null,
     val tapSyncMessage: String? = null,
@@ -240,7 +246,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val uri = Uri.parse(uriString)
-        val title = resolveDisplayName(uri) ?: uri.lastPathSegment ?: "Video"
+        val title = resolveDisplayName(uri)
+            ?: uri.lastPathSegment?.substringBefore('?')?.ifBlank { null }
+            ?: "Video"
 
         stopAiModes()
         userPausedManually = false
@@ -426,6 +434,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .build()
     }
 
+    private fun updateEmbeddedTextTrackEnabled(
+        primary: SubtitleSourceType,
+        secondary: SubtitleSourceType
+    ) {
+        val needsEmbedded = primary == SubtitleSourceType.EMBEDDED ||
+            secondary == SubtitleSourceType.EMBEDDED
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !needsEmbedded)
+            .build()
+    }
+
     fun selectEmbeddedSubtitleTrack(option: EmbeddedTrackOption) {
         val group = exoPlayer.currentTracks.groups.getOrNull(option.groupIndex) ?: return
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
@@ -435,22 +455,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
             )
             .build()
-        _uiState.update { it.copy(subtitleSource = SubtitleSourceType.EMBEDDED) }
+        if (_uiState.value.secondarySubtitleSource != SubtitleSourceType.EMBEDDED) {
+            _uiState.update { it.copy(subtitleSource = SubtitleSourceType.EMBEDDED) }
+        }
+        refreshActiveSubtitle()
     }
 
     fun setSubtitleSource(source: SubtitleSourceType) {
-        if (source == SubtitleSourceType.OFF) {
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
-        } else if (source == SubtitleSourceType.EMBEDDED) {
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .build()
-        }
+        updateEmbeddedTextTrackEnabled(source, _uiState.value.secondarySubtitleSource)
         _uiState.update { it.copy(subtitleSource = source) }
+        refreshActiveSubtitle()
+    }
+
+    fun setSecondarySubtitleSource(source: SubtitleSourceType) {
+        updateEmbeddedTextTrackEnabled(_uiState.value.subtitleSource, source)
+        _uiState.update { it.copy(secondarySubtitleSource = source) }
         refreshActiveSubtitle()
     }
 
@@ -466,6 +485,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         subtitleSource = SubtitleSourceType.EXTERNAL
                     )
                 }
+                updateEmbeddedTextTrackEnabled(_uiState.value.subtitleSource, _uiState.value.secondarySubtitleSource)
+                refreshActiveSubtitle()
+            } else {
+                _uiState.update {
+                    it.copy(aiErrorMessage = currentStrings.unsupportedSubtitleFile)
+                }
+            }
+        }
+    }
+
+    fun loadSecondaryExternalSubtitle(uri: Uri) {
+        viewModelScope.launch {
+            val fileName = resolveDisplayName(uri)
+            val cues = SubtitleParser.parseFromUri(appContext, uri, fileName)
+            if (cues.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        secondaryExternalCues = cues,
+                        secondaryExternalSubTitleName = fileName ?: currentStrings.externalSecondarySub,
+                        secondarySubtitleSource = SubtitleSourceType.EXTERNAL_SECONDARY
+                    )
+                }
+                updateEmbeddedTextTrackEnabled(_uiState.value.subtitleSource, _uiState.value.secondarySubtitleSource)
                 refreshActiveSubtitle()
             } else {
                 _uiState.update {
@@ -492,13 +534,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 state.subtitleSource
             }
+            val fallbackSecondary = if (state.secondarySubtitleSource == SubtitleSourceType.AI_TRANSCRIBED ||
+                state.secondarySubtitleSource == SubtitleSourceType.AI_TRANSLATED
+            ) {
+                SubtitleSourceType.OFF
+            } else {
+                state.secondarySubtitleSource
+            }
             state.copy(
                 aiTranscribedCues = emptyList(),
                 aiTranslatedCues = emptyList(),
                 subtitleSource = fallbackSource,
-                activeSubtitleText = ""
+                secondarySubtitleSource = fallbackSecondary,
+                activeSubtitleText = if (fallbackSource == SubtitleSourceType.OFF) "" else state.activeSubtitleText,
+                activeSecondarySubtitleText = if (fallbackSecondary == SubtitleSourceType.OFF) "" else state.activeSecondarySubtitleText
             )
         }
+        updateEmbeddedTextTrackEnabled(_uiState.value.subtitleSource, _uiState.value.secondarySubtitleSource)
         if (restartTranscribe) {
             toggleAiTranscribe()
         }
@@ -520,7 +572,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val isTranslated = preferTranslated && state.aiTranslatedCues.isNotEmpty()
-        val fileName = SrtExporter.buildSuggestedFileName(state.videoTitle, isTranslated)
+        val fileName = SrtExporter.buildVideoMatchedFileName(
+            videoTitle = state.videoTitle,
+            targetLanguage = _settings.value.defaultTargetLanguage,
+            isTranslated = isTranslated,
+            isEdited = false
+        )
         viewModelScope.launch {
             val res = SrtExporter.saveSrtToDownloads(appContext, fileName, cues)
             _uiState.update {
@@ -634,29 +691,60 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(isControlsVisible = !it.isControlsVisible) }
     }
 
-    fun nudgeSubtitleOffset(deltaMs: Long) {
-        val updated = (_uiState.value.subtitleOffsetMs + deltaMs).coerceIn(-60_000L, 60_000L)
-        _uiState.update { it.copy(subtitleOffsetMs = updated) }
-        refreshActiveSubtitle()
-        val uri = _uiState.value.videoUri
-        if (uri.isNotBlank()) {
-            viewModelScope.launch { videoRepo.updateSubtitleOffset(uri, updated) }
-        }
-    }
-
-    fun resetSubtitleOffset() {
+    fun setSyncTargetSecondary(secondary: Boolean) {
         _uiState.update {
             it.copy(
-                subtitleOffsetMs = 0L,
+                syncTargetSecondary = secondary,
                 tapSyncSawMs = null,
                 tapSyncHeardMs = null,
                 tapSyncMessage = null
             )
         }
-        refreshActiveSubtitle()
-        val uri = _uiState.value.videoUri
-        if (uri.isNotBlank()) {
-            viewModelScope.launch { videoRepo.updateSubtitleOffset(uri, 0L) }
+    }
+
+    fun nudgeSubtitleOffset(deltaMs: Long) {
+        val state = _uiState.value
+        if (state.syncTargetSecondary) {
+            val updated = (state.secondarySubtitleOffsetMs + deltaMs).coerceIn(-60_000L, 60_000L)
+            _uiState.update { it.copy(secondarySubtitleOffsetMs = updated) }
+            refreshActiveSubtitle()
+        } else {
+            val updated = (state.subtitleOffsetMs + deltaMs).coerceIn(-60_000L, 60_000L)
+            _uiState.update { it.copy(subtitleOffsetMs = updated) }
+            refreshActiveSubtitle()
+            val uri = state.videoUri
+            if (uri.isNotBlank()) {
+                viewModelScope.launch { videoRepo.updateSubtitleOffset(uri, updated) }
+            }
+        }
+    }
+
+    fun resetSubtitleOffset() {
+        val state = _uiState.value
+        if (state.syncTargetSecondary) {
+            _uiState.update {
+                it.copy(
+                    secondarySubtitleOffsetMs = 0L,
+                    tapSyncSawMs = null,
+                    tapSyncHeardMs = null,
+                    tapSyncMessage = null
+                )
+            }
+            refreshActiveSubtitle()
+        } else {
+            _uiState.update {
+                it.copy(
+                    subtitleOffsetMs = 0L,
+                    tapSyncSawMs = null,
+                    tapSyncHeardMs = null,
+                    tapSyncMessage = null
+                )
+            }
+            refreshActiveSubtitle()
+            val uri = state.videoUri
+            if (uri.isNotBlank()) {
+                viewModelScope.launch { videoRepo.updateSubtitleOffset(uri, 0L) }
+            }
         }
     }
 
@@ -691,31 +779,124 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun applyTapSyncDelta(deltaMs: Long) {
+        val state = _uiState.value
         val snapped = ((deltaMs / 50.0).roundToLong() * 50L)
-        val newOffset = (_uiState.value.subtitleOffsetMs + snapped).coerceIn(-60_000L, 60_000L)
         val deltaStr = "${if (snapped >= 0) "+" else ""}$snapped ms"
-        val totalStr = "${if (newOffset >= 0) "+" else ""}$newOffset ms"
-        _uiState.update {
-            it.copy(
-                subtitleOffsetMs = newOffset,
-                tapSyncSawMs = null,
-                tapSyncHeardMs = null,
-                tapSyncMessage = currentStrings.tapSyncDone(deltaStr, totalStr)
-            )
+
+        if (state.syncTargetSecondary) {
+            val newOffset = (state.secondarySubtitleOffsetMs + snapped).coerceIn(-60_000L, 60_000L)
+            val totalStr = "${if (newOffset >= 0) "+" else ""}$newOffset ms"
+            _uiState.update {
+                it.copy(
+                    secondarySubtitleOffsetMs = newOffset,
+                    tapSyncSawMs = null,
+                    tapSyncHeardMs = null,
+                    tapSyncMessage = currentStrings.tapSyncDone(deltaStr, totalStr)
+                )
+            }
+            refreshActiveSubtitle()
+        } else {
+            val newOffset = (state.subtitleOffsetMs + snapped).coerceIn(-60_000L, 60_000L)
+            val totalStr = "${if (newOffset >= 0) "+" else ""}$newOffset ms"
+            _uiState.update {
+                it.copy(
+                    subtitleOffsetMs = newOffset,
+                    tapSyncSawMs = null,
+                    tapSyncHeardMs = null,
+                    tapSyncMessage = currentStrings.tapSyncDone(deltaStr, totalStr)
+                )
+            }
+            refreshActiveSubtitle()
+            val uri = state.videoUri
+            if (uri.isNotBlank()) {
+                viewModelScope.launch { videoRepo.updateSubtitleOffset(uri, newOffset) }
+            }
+        }
+    }
+
+    fun applyEditedSubtitles(cues: List<SubtitleCue>, targetSlot: SubtitleSourceType) {
+        val clean = cues.filter { it.text.isNotBlank() }.sortedBy { it.startMs }
+        val resolvedSlot = when (targetSlot) {
+            SubtitleSourceType.OFF, SubtitleSourceType.EMBEDDED -> SubtitleSourceType.EXTERNAL
+            else -> targetSlot
+        }
+        val state = _uiState.value
+        _uiState.update { cur ->
+            val updated = when (resolvedSlot) {
+                SubtitleSourceType.EXTERNAL -> cur.copy(
+                    externalCues = clean,
+                    externalSubTitleName = cur.externalSubTitleName ?: currentStrings.externalSub,
+                    subtitleSource = if (cur.subtitleSource == SubtitleSourceType.OFF) SubtitleSourceType.EXTERNAL else cur.subtitleSource
+                )
+                SubtitleSourceType.EXTERNAL_SECONDARY -> cur.copy(
+                    secondaryExternalCues = clean,
+                    secondaryExternalSubTitleName = cur.secondaryExternalSubTitleName ?: currentStrings.externalSecondarySub,
+                    secondarySubtitleSource = SubtitleSourceType.EXTERNAL_SECONDARY
+                )
+                SubtitleSourceType.AI_TRANSCRIBED -> cur.copy(
+                    aiTranscribedCues = clean,
+                    subtitleSource = if (cur.subtitleSource == SubtitleSourceType.OFF) SubtitleSourceType.AI_TRANSCRIBED else cur.subtitleSource
+                )
+                SubtitleSourceType.AI_TRANSLATED -> cur.copy(
+                    aiTranslatedCues = clean,
+                    subtitleSource = if (cur.subtitleSource == SubtitleSourceType.OFF) SubtitleSourceType.AI_TRANSLATED else cur.subtitleSource
+                )
+                else -> cur
+            }
+            updated
         }
         refreshActiveSubtitle()
-        val uri = _uiState.value.videoUri
-        if (uri.isNotBlank()) {
-            viewModelScope.launch { videoRepo.updateSubtitleOffset(uri, newOffset) }
+
+        if (state.videoUri.isNotBlank() &&
+            (resolvedSlot == SubtitleSourceType.AI_TRANSCRIBED || resolvedSlot == SubtitleSourceType.AI_TRANSLATED)
+        ) {
+            viewModelScope.launch {
+                val json = SrtExporter.cuesToJson(clean)
+                videoRepo.saveAiSubtitles(
+                    uriString = state.videoUri,
+                    title = state.videoTitle,
+                    durationMs = state.durationMs,
+                    transcriptJson = if (resolvedSlot == SubtitleSourceType.AI_TRANSCRIBED) json else null,
+                    translatedJson = if (resolvedSlot == SubtitleSourceType.AI_TRANSLATED) json else null
+                )
+            }
         }
     }
 
     private fun refreshActiveSubtitle() {
         val state = _uiState.value
         val pos = state.currentPositionMs
-        val offset = state.subtitleOffsetMs
 
-        val text = when (state.subtitleSource) {
+        val primaryText = resolveSubtitleTextForSource(
+            state = state,
+            source = state.subtitleSource,
+            pos = pos,
+            offset = state.subtitleOffsetMs
+        )
+        val secondaryText = resolveSubtitleTextForSource(
+            state = state,
+            source = state.secondarySubtitleSource,
+            pos = pos,
+            offset = state.secondarySubtitleOffsetMs
+        )
+
+        if (primaryText != state.activeSubtitleText || secondaryText != state.activeSecondarySubtitleText) {
+            _uiState.update {
+                it.copy(
+                    activeSubtitleText = primaryText,
+                    activeSecondarySubtitleText = secondaryText
+                )
+            }
+        }
+    }
+
+    private fun resolveSubtitleTextForSource(
+        state: PlayerUiState,
+        source: SubtitleSourceType,
+        pos: Long,
+        offset: Long
+    ): String {
+        return when (source) {
             SubtitleSourceType.OFF -> ""
             SubtitleSourceType.EMBEDDED -> {
                 if (offset == 0L) {
@@ -727,12 +908,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             SubtitleSourceType.EXTERNAL -> findActiveCue(state.externalCues, pos, offset)?.text.orEmpty()
+            SubtitleSourceType.EXTERNAL_SECONDARY -> findActiveCue(state.secondaryExternalCues, pos, offset)?.text.orEmpty()
             SubtitleSourceType.AI_TRANSCRIBED -> findActiveCue(state.aiTranscribedCues, pos, offset)?.text.orEmpty()
             SubtitleSourceType.AI_TRANSLATED -> findActiveCue(state.aiTranslatedCues, pos, offset)?.text.orEmpty()
-        }
-
-        if (text != state.activeSubtitleText) {
-            _uiState.update { it.copy(activeSubtitleText = text) }
         }
     }
 
@@ -811,8 +989,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
 
-        val cues = when (state.subtitleSource) {
+        fun cuesForSource(source: SubtitleSourceType): List<SubtitleCue> = when (source) {
             SubtitleSourceType.EXTERNAL -> state.externalCues
+            SubtitleSourceType.EXTERNAL_SECONDARY -> state.secondaryExternalCues
             SubtitleSourceType.AI_TRANSCRIBED -> state.aiTranscribedCues
             SubtitleSourceType.AI_TRANSLATED -> state.aiTranslatedCues
             SubtitleSourceType.EMBEDDED -> embeddedCueHistory.mapIndexed { idx, c ->
@@ -820,6 +999,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             }
             SubtitleSourceType.OFF -> emptyList()
         }
+
+        val cues = cuesForSource(state.subtitleSource)
+        val secondaryCues = cuesForSource(state.secondarySubtitleSource)
 
         val payload = PipPlaybackData(
             videoUri = state.videoUri,
@@ -829,7 +1011,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             subtitleSource = state.subtitleSource,
             subtitleCues = cues,
             subtitleOffsetMs = state.subtitleOffsetMs,
-            subtitleStyle = _settings.value.subtitleStyle
+            subtitleStyle = _settings.value.subtitleStyle,
+            secondarySubtitleSource = state.secondarySubtitleSource,
+            secondarySubtitleCues = secondaryCues,
+            secondarySubtitleOffsetMs = state.secondarySubtitleOffsetMs
         )
         PipPlaybackBridge.pendingLaunch = payload
         return payload
@@ -1316,7 +1501,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 ?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-        }.getOrNull()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     override fun onCleared() {

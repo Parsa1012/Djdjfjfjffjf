@@ -12,7 +12,10 @@ data class PipPlaybackData(
     val subtitleSource: SubtitleSourceType,
     val subtitleCues: List<SubtitleCue>,
     val subtitleOffsetMs: Long,
-    val subtitleStyle: SubtitleStyleConfig
+    val subtitleStyle: SubtitleStyleConfig,
+    val secondarySubtitleSource: SubtitleSourceType = SubtitleSourceType.OFF,
+    val secondarySubtitleCues: List<SubtitleCue> = emptyList(),
+    val secondarySubtitleOffsetMs: Long = 0L
 )
 
 object PipPlaybackBridge {

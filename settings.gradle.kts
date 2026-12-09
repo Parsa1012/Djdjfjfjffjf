@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ParsaPlayer"
+rootProject.name = "JozveYar"
 
 include(":app")

@@ -158,4 +158,40 @@ object SubtitleParser {
         val cs = secParts.getOrElse(1) { "0" }.padEnd(2, '0').take(2).toLongOrNull() ?: 0L
         return (h * 3600 + m * 60 + s) * 1000L + cs * 10L
     }
+
+    /**
+     * Parses user-entered SRT/VTT timestamps like "00:01:23,450", "01:23.450", or "01:23".
+     * Returns null if malformed.
+     */
+    fun parseTimestampInputMs(raw: String): Long? {
+        val clean = raw.trim().replace(',', '.')
+        if (clean.isEmpty()) return null
+        val parts = clean.split(":")
+        val (h, m, sAndMs) = when (parts.size) {
+            3 -> Triple(
+                parts[0].toLongOrNull() ?: return null,
+                parts[1].toLongOrNull() ?: return null,
+                parts[2]
+            )
+            2 -> Triple(
+                0L,
+                parts[0].toLongOrNull() ?: return null,
+                parts[1]
+            )
+            else -> return null
+        }
+        if (h < 0L || m !in 0L..59L) return null
+        val secParts = sAndMs.split(".")
+        if (secParts.size > 2) return null
+        val s = secParts[0].toLongOrNull() ?: return null
+        if (s !in 0L..59L) return null
+        val ms = if (secParts.size == 2) {
+            val frac = secParts[1]
+            if (frac.isEmpty() || !frac.all { it.isDigit() }) return null
+            frac.padEnd(3, '0').take(3).toLongOrNull() ?: return null
+        } else {
+            0L
+        }
+        return (h * 3600L + m * 60L + s) * 1000L + ms
+    }
 }

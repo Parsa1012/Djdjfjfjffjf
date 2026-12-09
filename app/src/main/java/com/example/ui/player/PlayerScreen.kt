@@ -20,11 +20,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -44,6 +47,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -51,21 +55,26 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -83,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +117,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
 import com.example.data.model.AspectRatioMode
+import com.example.data.model.SubtitleSourceType
 import com.example.data.model.SubtitleStyleConfig
 import com.example.pip.FloatingPipService
 import com.example.ui.components.LiquidGlassCard
@@ -115,6 +126,7 @@ import com.example.ui.components.NeumorphicIconOrb
 import com.example.ui.components.SlimGlassSlider
 import com.example.ui.components.SlimVideoSeekBar
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -133,6 +145,7 @@ fun PlayerScreen(
     viewModel: PlayerViewModel,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSubtitleEditor: () -> Unit,
     onUpdateSubtitleStyle: (SubtitleStyleConfig) -> Unit
 ) {
     val context = LocalContext.current
@@ -146,6 +159,7 @@ fun PlayerScreen(
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showAudioSpeedSheet by remember { mutableStateOf(false) }
     var showAiSheet by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var showVolumeBar by remember { mutableStateOf(false) }
     var showPipPermissionDialog by remember { mutableStateOf(false) }
     var isEnteringPip by remember { mutableStateOf(false) }
@@ -185,6 +199,12 @@ fun PlayerScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         uri?.let { viewModel.loadExternalSubtitle(it) }
+    }
+
+    val secondarySubtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let { viewModel.loadSecondaryExternalSubtitle(it) }
     }
 
     DisposableEffect(viewModel.exoPlayer) {
@@ -273,9 +293,17 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(uiState.isControlsVisible, uiState.isPlaying, activeDragAxis) {
+    LaunchedEffect(
+        uiState.isControlsVisible,
+        uiState.isPlaying,
+        activeDragAxis,
+        showMoreMenu,
+        showSubtitleSheet,
+        showAudioSpeedSheet,
+        showAiSheet
+    ) {
         if (uiState.isControlsVisible && uiState.isPlaying && activeDragAxis == DragGestureAxis.NONE &&
-            !showSubtitleSheet && !showAudioSpeedSheet && !showAiSheet
+            !showSubtitleSheet && !showAudioSpeedSheet && !showAiSheet && !showMoreMenu
         ) {
             delay(4200L)
             viewModel.setControlsVisible(false)
@@ -298,11 +326,13 @@ fun PlayerScreen(
     }
 
     BackHandler {
-        if (uiState.isLocked) {
-            viewModel.toggleLock()
-        } else {
-            viewModel.pauseAndPersistPlayback()
-            onBack()
+        when {
+            showMoreMenu -> showMoreMenu = false
+            uiState.isLocked -> viewModel.toggleLock()
+            else -> {
+                viewModel.pauseAndPersistPlayback()
+                onBack()
+            }
         }
     }
 
@@ -439,7 +469,7 @@ fun PlayerScreen(
             val anyPanelOpen = showSubtitleSheet || showAudioSpeedSheet || showAiSheet
             val controlsShownOnScreen = uiState.isControlsVisible && !uiState.isLocked && !anyPanelOpen
 
-            // 2. Subtitles (inherit user's language LayoutDirection for clean RTL/LTR punctuation)
+            // 2. Dual Subtitles (inherit user's language LayoutDirection for clean RTL/LTR punctuation)
             CompositionLocalProvider(LocalLayoutDirection provides uiLayoutDirection) {
                 Box(
                     modifier = Modifier
@@ -447,14 +477,15 @@ fun PlayerScreen(
                         .navigationBarsPadding()
                         .padding(
                             bottom = if (controlsShownOnScreen) {
-                                maxOf(144f, settings.subtitleStyle.bottomPaddingDp).dp
+                                maxOf(152f, settings.subtitleStyle.bottomPaddingDp).dp
                             } else {
                                 settings.subtitleStyle.bottomPaddingDp.dp
                             }
                         )
                 ) {
-                    StyledSubtitleOverlay(
-                        text = uiState.activeSubtitleText,
+                    DualSubtitleOverlay(
+                        primaryText = uiState.activeSubtitleText,
+                        secondaryText = uiState.activeSecondarySubtitleText,
                         style = settings.subtitleStyle
                     )
                 }
@@ -598,143 +629,124 @@ fun PlayerScreen(
                 exit = fadeOut()
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Top Translucent Glass Bar (padded cleanly away from display cutout / hole punch)
+                    // Top Translucent Glass Bar: Back + Spacious Title + Primary Trio (AI, Subtitles, 3-dot Menu)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
                             .background(
-                                Brush.verticalGradient(listOf(Color(0x7005080F), Color.Transparent))
+                                Brush.verticalGradient(listOf(Color(0x8805080F), Color.Transparent))
                             )
                             .windowInsetsPadding(topCutoutInsets)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .widthIn(min = 110.dp)
-                                .weight(1f),
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             NeumorphicIconOrb(
                                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = strings.back,
                                 onClick = {
+                                    showMoreMenu = false
                                     viewModel.pauseAndPersistPlayback()
                                     onBack()
                                 },
-                                size = 38.dp,
-                                iconSize = 19.dp,
+                                size = 40.dp,
+                                iconSize = 20.dp,
                                 darkOverlay = true,
                                 modifier = Modifier.testTag("player_back_button")
                             )
-                            Column(modifier = Modifier.padding(end = 6.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = uiState.videoTitle,
-                                    style = MaterialTheme.typography.titleMedium.copy(color = Color.White),
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (uiState.isAiTranscribeActive) {
-                                    Text(
-                                        text = strings.transcribeActive,
-                                        style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.primary),
-                                        maxLines = 1
-                                    )
+                                val speedChanged = abs(uiState.playbackSpeed - 1.0f) >= 0.05f
+                                val dualActive = uiState.secondarySubtitleSource != SubtitleSourceType.OFF
+                                if (uiState.isAiTranscribeActive || dualActive || speedChanged) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (uiState.isAiTranscribeActive) {
+                                            PlayerMiniBadge(
+                                                text = strings.transcribeActive,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        if (dualActive) {
+                                            PlayerMiniBadge(
+                                                text = strings.dualSubtitleActiveBadge,
+                                                color = Color(0xFFFDE047)
+                                            )
+                                        }
+                                        if (speedChanged) {
+                                            PlayerMiniBadge(
+                                                text = "${String.format(java.util.Locale.US, "%.2f", uiState.playbackSpeed).trimEnd('0').trimEnd('.')}x",
+                                                color = Color(0xFF38BDF8)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
 
                         Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             LiquidGlassPill(
                                 text = "AI",
                                 icon = Icons.Rounded.AutoAwesome,
-                                onClick = { showAiSheet = true },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showAiSheet = true
+                                },
                                 isActive = uiState.isAiTranscribeActive,
                                 darkOverlay = true,
                                 modifier = Modifier.testTag("open_ai_sheet_button")
                             )
                             NeumorphicIconOrb(
-                                icon = Icons.Rounded.PictureInPictureAlt,
-                                contentDescription = strings.pipButtonLabel,
-                                onClick = {
-                                    if (Settings.canDrawOverlays(context)) {
-                                        launchFloatingPipNow()
-                                    } else {
-                                        showPipPermissionDialog = true
-                                    }
-                                },
-                                size = 38.dp,
-                                iconSize = 19.dp,
-                                darkOverlay = true,
-                                modifier = Modifier.testTag("pip_mode_button")
-                            )
-                            NeumorphicIconOrb(
                                 icon = Icons.Rounded.Subtitles,
                                 contentDescription = strings.subtitlesHeader,
-                                onClick = { showSubtitleSheet = true },
-                                size = 38.dp,
-                                iconSize = 19.dp,
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSubtitleSheet = true
+                                },
+                                size = 40.dp,
+                                iconSize = 20.dp,
+                                isActive = uiState.subtitleSource != SubtitleSourceType.OFF ||
+                                    uiState.secondarySubtitleSource != SubtitleSourceType.OFF,
                                 darkOverlay = true,
                                 modifier = Modifier.testTag("open_subtitles_button")
                             )
                             NeumorphicIconOrb(
-                                icon = Icons.Rounded.Audiotrack,
-                                contentDescription = strings.audioTracks,
-                                onClick = { showAudioSpeedSheet = true },
-                                size = 38.dp,
-                                iconSize = 19.dp,
+                                icon = Icons.Rounded.MoreVert,
+                                contentDescription = strings.moreOptions,
+                                onClick = { showMoreMenu = !showMoreMenu },
+                                size = 40.dp,
+                                iconSize = 20.dp,
+                                isActive = showMoreMenu,
                                 darkOverlay = true,
-                                modifier = Modifier.testTag("open_audio_sheet_button")
-                            )
-                            NeumorphicIconOrb(
-                                icon = Icons.Rounded.AspectRatio,
-                                contentDescription = strings.aspectFit,
-                                onClick = { viewModel.cycleAspectRatio() },
-                                size = 38.dp,
-                                iconSize = 19.dp,
-                                darkOverlay = true,
-                                modifier = Modifier.testTag("aspect_ratio_button")
-                            )
-                            NeumorphicIconOrb(
-                                icon = Icons.Rounded.ScreenRotation,
-                                contentDescription = "Rotate",
-                                onClick = {
-                                    activity?.let { act ->
-                                        val isLandscape = act.resources.configuration.orientation ==
-                                            android.content.res.Configuration.ORIENTATION_LANDSCAPE
-                                        act.requestedOrientation = if (isLandscape) {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                        } else {
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        }
-                                    }
-                                },
-                                size = 38.dp,
-                                iconSize = 19.dp,
-                                darkOverlay = true,
-                                modifier = Modifier.testTag("rotate_screen_button")
-                            )
-                            NeumorphicIconOrb(
-                                icon = Icons.Rounded.Lock,
-                                contentDescription = strings.lockScreen,
-                                onClick = { viewModel.toggleLock() },
-                                size = 38.dp,
-                                iconSize = 19.dp,
-                                darkOverlay = true,
-                                modifier = Modifier.testTag("lock_player_button")
+                                modifier = Modifier.testTag("player_more_menu_button")
                             )
                         }
                     }
 
                     // Aspect badge if changed
-                    if (uiState.aspectRatioMode != AspectRatioMode.FIT) {
+                    if (uiState.aspectRatioMode != AspectRatioMode.FIT && !showMoreMenu) {
                         val aspectLabel = when (uiState.aspectRatioMode) {
                             AspectRatioMode.FIT -> strings.aspectFit
                             AspectRatioMode.FILL -> strings.aspectFill
@@ -765,13 +777,13 @@ fun PlayerScreen(
                         Row(
                             modifier = Modifier.align(Alignment.Center),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(28.dp)
+                            horizontalArrangement = Arrangement.spacedBy(32.dp)
                         ) {
                             NeumorphicIconOrb(
                                 icon = Icons.Rounded.FastRewind,
                                 contentDescription = "-15s",
                                 onClick = { viewModel.seekBy(-15_000L) },
-                                size = 54.dp,
+                                size = 56.dp,
                                 iconSize = 26.dp,
                                 darkOverlay = true,
                                 modifier = Modifier.testTag("rewind_15s_button")
@@ -781,8 +793,8 @@ fun PlayerScreen(
                                 icon = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (uiState.isPlaying) "Pause" else strings.play,
                                 onClick = { viewModel.togglePlayPause() },
-                                size = 72.dp,
-                                iconSize = 38.dp,
+                                size = 74.dp,
+                                iconSize = 40.dp,
                                 isActive = true,
                                 darkOverlay = true,
                                 modifier = Modifier.testTag("play_pause_button")
@@ -792,7 +804,7 @@ fun PlayerScreen(
                                 icon = Icons.Rounded.FastForward,
                                 contentDescription = "+15s",
                                 onClick = { viewModel.seekBy(15_000L) },
-                                size = 54.dp,
+                                size = 56.dp,
                                 iconSize = 26.dp,
                                 darkOverlay = true,
                                 modifier = Modifier.testTag("forward_15s_button")
@@ -806,11 +818,11 @@ fun PlayerScreen(
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
                             .background(
-                                Brush.verticalGradient(listOf(Color.Transparent, Color(0x8A05080F)))
+                                Brush.verticalGradient(listOf(Color.Transparent, Color(0x9605080F)))
                             )
                             .windowInsetsPadding(bottomCutoutInsets)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AnimatedVisibility(visible = showVolumeBar) {
                             Row(
@@ -847,6 +859,7 @@ fun PlayerScreen(
                                 Text(
                                     text = "${uiState.volumePercent}%",
                                     style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
                                         color = if (uiState.volumePercent > 100) Color(0xFFFBBF24) else Color.White
                                     ),
                                     maxLines = 1,
@@ -862,7 +875,10 @@ fun PlayerScreen(
                         ) {
                             Text(
                                 text = formatTime(uiState.currentPositionMs),
-                                style = MaterialTheme.typography.labelSmall.copy(color = Color.White),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = Color.White
+                                ),
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -879,7 +895,10 @@ fun PlayerScreen(
 
                             Text(
                                 text = formatTime(uiState.durationMs),
-                                style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFCBD5E1)),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    color = Color(0xFFCBD5E1)
+                                ),
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -930,6 +949,151 @@ fun PlayerScreen(
                                 isActive = uiState.isAiTranscribeActive,
                                 darkOverlay = true
                             )
+
+                            LiquidGlassPill(
+                                text = if (uiState.secondarySubtitleSource != SubtitleSourceType.OFF) {
+                                    strings.dualSubtitleActiveBadge
+                                } else {
+                                    strings.subtitlesHeader
+                                },
+                                icon = Icons.Rounded.Subtitles,
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSubtitleSheet = true
+                                },
+                                isActive = uiState.subtitleSource != SubtitleSourceType.OFF ||
+                                    uiState.secondarySubtitleSource != SubtitleSourceType.OFF,
+                                darkOverlay = true
+                            )
+                        }
+                    }
+
+                    // Corner 3-dot Liquid-Glass Overflow Menu
+                    if (showMoreMenu) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { showMoreMenu = false }
+                                )
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = showMoreMenu,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .windowInsetsPadding(topCutoutInsets)
+                            .padding(top = 60.dp, end = 14.dp)
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides uiLayoutDirection) {
+                            val currentAspectLabel = when (uiState.aspectRatioMode) {
+                                AspectRatioMode.FIT -> strings.aspectFit
+                                AspectRatioMode.FILL -> strings.aspectFill
+                                AspectRatioMode.STRETCH -> strings.aspectStretch
+                                AspectRatioMode.RATIO_16_9 -> "16:9"
+                                AspectRatioMode.RATIO_4_3 -> "4:3"
+                            }
+                            LiquidGlassCard(
+                                cornerRadius = 20.dp,
+                                elevation = 16.dp,
+                                translucentDarkOverlay = true,
+                                modifier = Modifier
+                                    .widthIn(min = 228.dp, max = 276.dp)
+                                    .heightIn(max = 360.dp)
+                                    .testTag("player_more_menu_panel")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(vertical = 6.dp)
+                                ) {
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.Audiotrack,
+                                        label = strings.audioTracks,
+                                        trailingValue = if (abs(uiState.playbackSpeed - 1.0f) >= 0.05f) {
+                                            "${String.format(java.util.Locale.US, "%.2f", uiState.playbackSpeed).trimEnd('0').trimEnd('.')}x"
+                                        } else null,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showAudioSpeedSheet = true
+                                        },
+                                        modifier = Modifier.testTag("menu_audio_speed")
+                                    )
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.Edit,
+                                        label = strings.editSubtitlesAction,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onOpenSubtitleEditor()
+                                        },
+                                        modifier = Modifier.testTag("menu_subtitle_editor")
+                                    )
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.AspectRatio,
+                                        label = strings.aspectRatioLabel,
+                                        trailingValue = currentAspectLabel,
+                                        onClick = { viewModel.cycleAspectRatio() },
+                                        modifier = Modifier.testTag("menu_aspect_ratio")
+                                    )
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.PictureInPictureAlt,
+                                        label = strings.pipButtonLabel,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            if (Settings.canDrawOverlays(context)) {
+                                                launchFloatingPipNow()
+                                            } else {
+                                                showPipPermissionDialog = true
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("menu_pip_mode")
+                                    )
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.ScreenRotation,
+                                        label = strings.rotateScreenAction,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            activity?.let { act ->
+                                                val isLandscape = act.resources.configuration.orientation ==
+                                                    android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                                                act.requestedOrientation = if (isLandscape) {
+                                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                                } else {
+                                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("menu_rotate_screen")
+                                    )
+                                    HorizontalDivider(
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                    )
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.Lock,
+                                        label = strings.lockScreen,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            viewModel.toggleLock()
+                                        },
+                                        modifier = Modifier.testTag("menu_lock_player")
+                                    )
+                                    PlayerOverflowMenuItem(
+                                        icon = Icons.Rounded.Settings,
+                                        label = strings.settings,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            onOpenSettings()
+                                        },
+                                        modifier = Modifier.testTag("menu_app_settings")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -945,15 +1109,22 @@ fun PlayerScreen(
             subtitleStyle = settings.subtitleStyle,
             onDismiss = { showSubtitleSheet = false },
             onSelectSource = viewModel::setSubtitleSource,
+            onSelectSecondarySource = viewModel::setSecondarySubtitleSource,
             onSelectEmbeddedTrack = viewModel::selectEmbeddedSubtitleTrack,
             onPickExternalSubtitle = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+            onPickSecondaryExternalSubtitle = { secondarySubtitlePickerLauncher.launch(arrayOf("*/*")) },
             onClearAiCache = { viewModel.clearAiSubtitleCache(restartTranscribe = true) },
             onDownloadSrt = { preferTranslated -> viewModel.exportAiSrtToDownloads(preferTranslated) },
             onUpdateStyle = onUpdateSubtitleStyle,
+            onSetSyncTargetSecondary = viewModel::setSyncTargetSecondary,
             onNudgeOffsetMs = viewModel::nudgeSubtitleOffset,
             onResetOffset = viewModel::resetSubtitleOffset,
             onTapSyncSawSub = viewModel::markTapSyncSawSubtitle,
-            onTapSyncHeardSpeech = viewModel::markTapSyncHeardSpeech
+            onTapSyncHeardSpeech = viewModel::markTapSyncHeardSpeech,
+            onOpenSubtitleEditor = {
+                showSubtitleSheet = false
+                onOpenSubtitleEditor()
+            }
         )
 
         AudioAndSpeedSheet(
@@ -1113,6 +1284,78 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerMiniBadge(
+    text: String,
+    color: Color
+) {
+    Surface(
+        shape = CircleShape,
+        color = color.copy(alpha = 0.20f)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = color,
+                fontWeight = FontWeight.SemiBold
+            ),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun PlayerOverflowMenuItem(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingValue: String? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                color = Color.White,
+                fontWeight = FontWeight.Medium
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (!trailingValue.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.White.copy(alpha = 0.12f)
+            ) {
+                Text(
+                    text = trailingValue,
+                    style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFE2E8F0)),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
             }
         }
     }

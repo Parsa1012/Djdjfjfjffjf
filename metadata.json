@@ -1,6 +1,6 @@
 {
-  "name": "Remix ParsaPlayer",
-  "description": "Smart modern Android video player with gesture controls, customizable subtitles, 50ms \u0026 tap-to-sync, and multi-key Gemini AI live transcription, dubbing, and colloquial Persian translation.",
+  "name": "جزوه‌یار",
+  "description": "ابزار جامع هوش مصنوعی برای خلاصه‌سازی جزوات علمی همراه با تصاویر، ویرایش و تولید تصاویر آموزشی، ساخت جداول یادگیری، خروجی PDF و Word، فشرده‌سازی و جابه‌جایی صفحات PDF.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

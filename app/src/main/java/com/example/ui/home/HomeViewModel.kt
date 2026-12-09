@@ -292,7 +292,12 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 if (cues.isEmpty()) {
                     strings.noAiSubtitlesToExport
                 } else {
-                    val fileName = SrtExporter.buildSuggestedFileName(job.videoTitle, useTranslated)
+                    val fileName = SrtExporter.buildVideoMatchedFileName(
+                        videoTitle = job.videoTitle,
+                        targetLanguage = job.targetLanguage,
+                        isTranslated = useTranslated,
+                        isEdited = false
+                    )
                     SrtExporter.saveSrtToDownloads(appContext, fileName, cues).fold(
                         onSuccess = { path -> strings.srtSavedTo(path) },
                         onFailure = { ex -> strings.srtSaveFailed(ex.localizedMessage ?: "Error") }

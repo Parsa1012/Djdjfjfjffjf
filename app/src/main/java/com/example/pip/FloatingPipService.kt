@@ -553,19 +553,32 @@ class FloatingPipService : Service() {
                 val tv = subtitleView
                 if (player != null && data != null && tv != null) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
-                    val activeText = when (data.subtitleSource) {
-                        SubtitleSourceType.OFF -> ""
-                        SubtitleSourceType.EMBEDDED -> {
-                            val effective = pos - data.subtitleOffsetMs
-                            data.subtitleCues.lastOrNull { effective in it.startMs..it.endMs }?.text
-                                ?: embeddedCueText
+                    fun resolveSub(src: SubtitleSourceType, cues: List<com.example.data.model.SubtitleCue>, offsetMs: Long): String {
+                        return when (src) {
+                            SubtitleSourceType.OFF -> ""
+                            SubtitleSourceType.EMBEDDED -> {
+                                val effective = pos - offsetMs
+                                cues.lastOrNull { effective in it.startMs..it.endMs }?.text
+                                    ?: embeddedCueText
+                            }
+                            SubtitleSourceType.EXTERNAL,
+                            SubtitleSourceType.EXTERNAL_SECONDARY,
+                            SubtitleSourceType.AI_TRANSCRIBED,
+                            SubtitleSourceType.AI_TRANSLATED -> {
+                                val effective = pos - offsetMs
+                                cues.lastOrNull { effective in it.startMs..it.endMs }?.text.orEmpty()
+                            }
                         }
-                        SubtitleSourceType.EXTERNAL,
-                        SubtitleSourceType.AI_TRANSCRIBED,
-                        SubtitleSourceType.AI_TRANSLATED -> {
-                            val effective = pos - data.subtitleOffsetMs
-                            data.subtitleCues.lastOrNull { effective in it.startMs..it.endMs }?.text.orEmpty()
+                    }
+
+                    val primaryText = resolveSub(data.subtitleSource, data.subtitleCues, data.subtitleOffsetMs)
+                    val secondaryText = resolveSub(data.secondarySubtitleSource, data.secondarySubtitleCues, data.secondarySubtitleOffsetMs)
+                    val activeText = when {
+                        primaryText.isNotBlank() && secondaryText.isNotBlank() && primaryText != secondaryText -> {
+                            if (data.subtitleStyle.secondaryAbovePrimary) "$secondaryText\n$primaryText" else "$primaryText\n$secondaryText"
                         }
+                        primaryText.isNotBlank() -> primaryText
+                        else -> secondaryText
                     }
 
                     if (activeText.isBlank()) {
