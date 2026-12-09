@@ -1,0 +1,199 @@
+{
+  "entities": {
+    "StudyNote": {
+      "title": "StudyNote",
+      "description": "A summarized scientific handout with key points, glossary terms, folder organization, and image references.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the summarized scientific handout."
+        },
+        "subject": {
+          "type": "string",
+          "description": "Academic subject or course name."
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Folder name for organizing study notes."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["PDF", "IMAGE", "TEXT"],
+          "description": "Original input format of the handout."
+        },
+        "summaryText": {
+          "type": "string",
+          "description": "Structured scientific summary text."
+        },
+        "keyPoints": {
+          "type": "array",
+          "description": "Bounded list of core takeaways."
+        },
+        "glossaryItems": {
+          "type": "array",
+          "description": "Bounded list of scientific term-definition maps."
+        },
+        "imageEntries": {
+          "type": "array",
+          "description": "Bounded list of local image metadata maps (id, localPath, caption, kind)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "subject",
+        "folderName",
+        "sourceType",
+        "summaryText",
+        "keyPoints",
+        "glossaryItems",
+        "imageEntries",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LearningTable": {
+      "title": "LearningTable",
+      "description": "Structured educational table generated or edited for a study note.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "noteId": {
+          "type": "string",
+          "description": "Parent StudyNote document ID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Table title."
+        },
+        "tableType": {
+          "type": "string",
+          "enum": ["COMPARISON", "CONCEPT_MATRIX", "QA_STUDY", "FORMULA_SHEET", "SUMMARY_GRID"],
+          "description": "Pedagogical type of learning table."
+        },
+        "headers": {
+          "type": "array",
+          "description": "Column header strings."
+        },
+        "rows": {
+          "type": "array",
+          "description": "List of row maps containing cells string lists."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "userId",
+        "noteId",
+        "title",
+        "tableType",
+        "headers",
+        "rows",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PdfDocumentRecord": {
+      "title": "PdfDocumentRecord",
+      "description": "Metadata for an organized, compressed, reordered, or exported PDF document in the user's library.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "File display name."
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Folder name for organizing and moving PDFs."
+        },
+        "localPath": {
+          "type": "string",
+          "description": "App-private file path for the PDF."
+        },
+        "pageCount": {
+          "type": "integer",
+          "description": "Total page count."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Current file size in bytes."
+        },
+        "originalSizeBytes": {
+          "type": "integer",
+          "description": "Original file size before compression."
+        },
+        "operationKind": {
+          "type": "string",
+          "enum": ["EXPORTED", "COMPRESSED", "REORDERED", "MERGED", "IMPORTED"],
+          "description": "Last PDF operation performed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp on update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "folderName",
+        "localPath",
+        "pageCount",
+        "sizeBytes",
+        "originalSizeBytes",
+        "operationKind",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/studyNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudyNote" },
+      "description": "Per-user summarized scientific handouts."
+    },
+    "/users/{userId}/studyNotes/{noteId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/LearningTable" },
+      "description": "Learning tables belonging to a specific study note."
+    },
+    "/users/{userId}/pdfDocuments/{docId}": {
+      "schema": { "$ref": "#/entities/PdfDocumentRecord" },
+      "description": "Per-user organized, compressed, and reordered PDF document records."
+    }
+  }
+}
